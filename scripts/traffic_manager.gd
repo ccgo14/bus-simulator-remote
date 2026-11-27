@@ -3,7 +3,20 @@ extends Node3D
 const CAR_SCENE_PATH := "res://scenes/traffic_car.tscn"
 const SENSOR_RANGE := 12.0
 const STOP_DISTANCE := 3.8
-const CAR_COUNT := 6
+const CAR_COUNT := 12
+
+# Measured via tests/measure_assets.gd against res://assets/kenney/car_kit/*.glb:
+# All car_kit models face +Z (front wheels at +Z), min_y = 0.0, rotated PI around Y to travel -Z.
+const CAR_MODELS: Array[Dictionary] = [
+	{"path": "res://assets/kenney/car_kit/sedan.glb", "size": Vector3(1.50, 1.30, 2.55), "min_y": 0.0, "center": Vector2(0.0, -0.025), "target_len": 4.50},
+	{"path": "res://assets/kenney/car_kit/sedan-sports.glb", "size": Vector3(1.30, 1.10, 2.55), "min_y": 0.0, "center": Vector2(0.0, -0.025), "target_len": 4.50},
+	{"path": "res://assets/kenney/car_kit/suv.glb", "size": Vector3(1.50, 1.30, 2.70), "min_y": 0.0, "center": Vector2(0.0, 0.0), "target_len": 4.60},
+	{"path": "res://assets/kenney/car_kit/suv-luxury.glb", "size": Vector3(1.50, 1.30, 2.85), "min_y": 0.0, "center": Vector2(0.0, 0.025), "target_len": 4.70},
+	{"path": "res://assets/kenney/car_kit/taxi.glb", "size": Vector3(1.50, 1.50, 2.75), "min_y": 0.0, "center": Vector2(0.0, -0.025), "target_len": 4.55},
+	{"path": "res://assets/kenney/car_kit/van.glb", "size": Vector3(1.50, 1.35, 2.75), "min_y": 0.0, "center": Vector2(0.0, -0.025), "target_len": 4.65},
+	{"path": "res://assets/kenney/car_kit/hatchback-sports.glb", "size": Vector3(1.30, 1.10, 2.85), "min_y": 0.0, "center": Vector2(0.0, -0.025), "target_len": 4.45},
+	{"path": "res://assets/kenney/car_kit/delivery.glb", "size": Vector3(1.50, 1.65, 3.25), "min_y": 0.0, "center": Vector2(0.0, -0.025), "target_len": 4.80},
+]
 
 const CAR_COLORS: Array[Color] = [
 	Color(0.92, 0.72, 0.12), # Nairobi Yellow Taxi
@@ -16,10 +29,13 @@ const CAR_COLORS: Array[Color] = [
 
 var _initialized := false
 var _cars: Array[Dictionary] = []
+var _rng := RandomNumberGenerator.new()
+var _blob_shadow_mat: StandardMaterial3D = null
 
 
 func _ready() -> void:
 	add_to_group("traffic_manager")
+	_rng.randomize()
 	call_deferred("_deferred_setup")
 
 
@@ -55,23 +71,49 @@ func initialize_traffic(centerline: PackedVector2Array, road_width: float) -> vo
 	if car_scene == null:
 		return
 
-	var lane_offset := road_width * 0.25 # 3.5m left of center for 14m dual-lane road
-	var forward_points := _build_offset_loop(centerline, lane_offset, false)
-	var reverse_points := _build_offset_loop(centerline, -lane_offset, true)
+	_ensure_blob_shadow_material()
 
-	var forward_path := _create_path("ForwardTrafficPath", forward_points)
-	var reverse_path := _create_path("OncomingTrafficPath", reverse_points)
+	var outer_fwd_points := _build_offset_loop(centerline, road_width * 0.375, false)
+	var inner_fwd_points := _build_offset_loop(centerline, road_width * 0.125, false)
+	var inner_rev_points := _build_offset_loop(centerline, -road_width * 0.125, true)
+	var outer_rev_points := _build_offset_loop(centerline, -road_width * 0.375, true)
 
-	# 4 cars driving with the bus (spaced well away from player spawn near ratio 0.0)
-	var forward_ratios: Array[float] = [0.16, 0.38, 0.62, 0.85]
-	for i in range(forward_ratios.size()):
-		_spawn_car(car_scene, forward_path, forward_ratios[i], i, 10.5 + float(i % 2) * 1.2)
+	var outer_fwd_path := _create_path("OuterForwardTrafficPath", outer_fwd_points)
+	var inner_fwd_path := _create_path("InnerForwardTrafficPath", inner_fwd_points)
+	var inner_rev_path := _create_path("InnerOncomingTrafficPath", inner_rev_points)
+	var outer_rev_path := _create_path("OuterOncomingTrafficPath", outer_rev_points)
 
-	# 2 cars driving in the opposite left-hand lane
-	var reverse_ratios: Array[float] = [0.25, 0.72]
-	for j in range(reverse_ratios.size()):
-		var color_idx := forward_ratios.size() + j
-		_spawn_car(car_scene, reverse_path, reverse_ratios[j], color_idx, 11.0 + float(j) * 0.8)
+	# Shuffle model indices so each run displays a varied mix of sedans, SUVs, vans, and taxis.
+	var model_order: Array[int] = []
+	for m in range(CAR_MODELS.size()):
+		model_order.append(m)
+	for m in range(model_order.size() - 1, 0, -1):
+		var swap_idx := _rng.randi_range(0, m)
+		var tmp := model_order[m]
+		model_order[m] = model_order[swap_idx]
+		model_order[swap_idx] = tmp
+
+	# 12 vehicles distributed evenly across 4 lanes (3 per lane, staggered away from player spawn at 0.0)
+	var car_idx := 0
+	var outer_fwd_ratios: Array[float] = [0.18, 0.50, 0.82]
+	for i in range(outer_fwd_ratios.size()):
+		_spawn_car(car_scene, outer_fwd_path, outer_fwd_ratios[i], car_idx, 9.5 + float(i % 3) * 0.75, model_order[car_idx % model_order.size()])
+		car_idx += 1
+
+	var inner_fwd_ratios: Array[float] = [0.10, 0.43, 0.76]
+	for i in range(inner_fwd_ratios.size()):
+		_spawn_car(car_scene, inner_fwd_path, inner_fwd_ratios[i], car_idx, 13.5 + float(i % 3) * 1.0, model_order[car_idx % model_order.size()])
+		car_idx += 1
+
+	var inner_rev_ratios: Array[float] = [0.15, 0.48, 0.81]
+	for i in range(inner_rev_ratios.size()):
+		_spawn_car(car_scene, inner_rev_path, inner_rev_ratios[i], car_idx, 13.5 + float(i % 3) * 1.0, model_order[car_idx % model_order.size()])
+		car_idx += 1
+
+	var outer_rev_ratios: Array[float] = [0.28, 0.61, 0.94]
+	for i in range(outer_rev_ratios.size()):
+		_spawn_car(car_scene, outer_rev_path, outer_rev_ratios[i], car_idx, 9.5 + float(i % 3) * 0.75, model_order[car_idx % model_order.size()])
+		car_idx += 1
 
 
 func _build_offset_loop(centerline: PackedVector2Array, left_offset: float, reversed_dir: bool) -> PackedVector3Array:
@@ -110,7 +152,7 @@ func _create_path(path_name: String, points: PackedVector3Array) -> Path3D:
 	return path
 
 
-func _spawn_car(car_scene: PackedScene, path: Path3D, start_ratio: float, idx: int, max_speed: float) -> void:
+func _spawn_car(car_scene: PackedScene, path: Path3D, start_ratio: float, idx: int, max_speed: float, model_idx: int) -> void:
 	var follow := PathFollow3D.new()
 	follow.name = "CarFollow_%d" % idx
 	follow.loop = true
@@ -125,12 +167,8 @@ func _spawn_car(car_scene: PackedScene, path: Path3D, start_ratio: float, idx: i
 	car.add_to_group("traffic_car")
 	follow.add_child(car)
 
-	var body_mesh := car.get_node_or_null("BodyMesh") as MeshInstance3D
-	if body_mesh != null:
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = CAR_COLORS[idx % CAR_COLORS.size()]
-		mat.roughness = 0.45
-		body_mesh.set_surface_override_material(0, mat)
+	_attach_car_visuals(car, idx, model_idx)
+	_attach_car_blob_shadow(car)
 
 	var ray := car.get_node_or_null("ForwardRay") as RayCast3D
 	if ray != null:
@@ -144,6 +182,83 @@ func _spawn_car(car_scene: PackedScene, path: Path3D, start_ratio: float, idx: i
 		"speed": max_speed * 0.7,
 		"max_speed": max_speed,
 	})
+
+
+func _attach_car_visuals(car: Node3D, idx: int, model_idx: int) -> void:
+	var model_root := car.get_node_or_null("Model") as Node3D
+	if model_root == null:
+		model_root = Node3D.new()
+		model_root.name = "Model"
+		car.add_child(model_root)
+
+	var entry: Dictionary = CAR_MODELS[model_idx % CAR_MODELS.size()]
+	var model_path: String = str(entry["path"])
+	if ResourceLoader.exists(model_path):
+		var packed := load(model_path) as PackedScene
+		if packed != null:
+			var inst := packed.instantiate() as Node3D
+			if inst != null:
+				var sz: Vector3 = entry["size"]
+				var min_y: float = float(entry["min_y"])
+				var center_xz: Vector2 = entry["center"]
+				var target_len: float = float(entry["target_len"])
+				var horiz_len := maxf(sz.x, sz.z)
+				var scale_factor := target_len / maxf(horiz_len, 0.01)
+
+				inst.scale = Vector3.ONE * scale_factor
+				# Rotate +Z model 180 deg around Y to align with -Z travel direction.
+				inst.rotation = Vector3(0.0, PI, 0.0)
+				inst.position = Vector3(center_xz.x * scale_factor, -min_y * scale_factor, center_xz.y * scale_factor)
+				model_root.add_child(inst)
+				return
+
+	# Procedural fallback if GLB resource is unavailable
+	var fallback_mesh := MeshInstance3D.new()
+	fallback_mesh.name = "FallbackBody"
+	var box := BoxMesh.new()
+	box.size = Vector3(1.85, 0.95, 4.2)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = CAR_COLORS[idx % CAR_COLORS.size()]
+	mat.roughness = 0.45
+	box.material = mat
+	fallback_mesh.mesh = box
+	fallback_mesh.position = Vector3(0.0, 0.55, 0.0)
+	model_root.add_child(fallback_mesh)
+
+
+func _ensure_blob_shadow_material() -> void:
+	if _blob_shadow_mat != null:
+		return
+	var grad := Gradient.new()
+	grad.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+	grad.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.width = 64
+	tex.height = 64
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(0.5, 0.0)
+
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.0, 0.0, 0.0, 0.45)
+	mat.albedo_texture = tex
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_blob_shadow_mat = mat
+
+
+func _attach_car_blob_shadow(car: Node3D) -> void:
+	var shadow := MeshInstance3D.new()
+	shadow.name = "BlobShadow"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.3, 5.0)
+	shadow.mesh = quad
+	shadow.material_override = _blob_shadow_mat
+	shadow.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+	shadow.position = Vector3(0.0, 0.04, 0.0)
+	car.add_child(shadow)
 
 
 func _physics_process(delta: float) -> void:

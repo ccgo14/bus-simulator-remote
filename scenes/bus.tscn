@@ -1,4 +1,4 @@
-[gd_scene load_steps=34 format=3]
+[gd_scene load_steps=33 format=3]
 
 [ext_resource type="Script" path="res://scripts/bus_controller.gd" id="1_bus"]
 
@@ -17,7 +17,11 @@ roughness = 0.85
 
 [sub_resource type="StandardMaterial3D" id="Mat_white"]
 albedo_color = Color(0.95, 0.95, 0.96, 1)
-roughness = 0.45
+metallic = 0.18
+roughness = 0.22
+clearcoat_enabled = true
+clearcoat = 0.65
+clearcoat_roughness = 0.15
 
 [sub_resource type="StandardMaterial3D" id="Mat_dark"]
 albedo_color = Color(0.11, 0.12, 0.14, 1)
@@ -25,29 +29,49 @@ roughness = 0.7
 
 [sub_resource type="StandardMaterial3D" id="Mat_black"]
 albedo_color = Color(0.07, 0.07, 0.08, 1)
-roughness = 0.45
+metallic = 0.18
+roughness = 0.22
+clearcoat_enabled = true
+clearcoat = 0.65
+clearcoat_roughness = 0.15
 
 [sub_resource type="StandardMaterial3D" id="Mat_red"]
 albedo_color = Color(0.8, 0.09, 0.12, 1)
-roughness = 0.45
+metallic = 0.18
+roughness = 0.22
+clearcoat_enabled = true
+clearcoat = 0.65
+clearcoat_roughness = 0.15
 
 [sub_resource type="StandardMaterial3D" id="Mat_green"]
 albedo_color = Color(0.05, 0.46, 0.18, 1)
-roughness = 0.45
+metallic = 0.18
+roughness = 0.22
+clearcoat_enabled = true
+clearcoat = 0.65
+clearcoat_roughness = 0.15
 
 [sub_resource type="StandardMaterial3D" id="Mat_yellow"]
 albedo_color = Color(0.96, 0.76, 0.06, 1)
-roughness = 0.4
+metallic = 0.18
+roughness = 0.22
+clearcoat_enabled = true
+clearcoat = 0.65
+clearcoat_roughness = 0.15
 
 [sub_resource type="StandardMaterial3D" id="Mat_glass"]
 transparency = 1
-albedo_color = Color(0.08, 0.14, 0.2, 0.84)
-metallic = 0.3
-roughness = 0.12
+albedo_color = Color(0.06, 0.1, 0.15, 0.88)
+metallic = 0.35
+roughness = 0.08
 
 [sub_resource type="StandardMaterial3D" id="Mat_door"]
 albedo_color = Color(0.88, 0.9, 0.93, 1)
-roughness = 0.4
+metallic = 0.18
+roughness = 0.22
+clearcoat_enabled = true
+clearcoat = 0.65
+clearcoat_roughness = 0.15
 
 [sub_resource type="StandardMaterial3D" id="Mat_headlight"]
 albedo_color = Color(0.95, 0.95, 0.85, 1)
@@ -103,10 +127,6 @@ size = Vector3(0.32, 0.18, 0.08)
 
 [sub_resource type="BoxMesh" id="BoxMesh_taillight"]
 size = Vector3(0.3, 0.2, 0.08)
-
-[sub_resource type="AudioStreamGenerator" id="AudioStreamGenerator_bus"]
-mix_rate = 22050.0
-buffer_length = 0.1
 
 [node name="Bus" type="VehicleBody3D" groups=["player_bus"]]
 mass = 12000.0
@@ -418,7 +438,3 @@ far = 600.0
 transform = Transform3D(-1, 0, 0, 0, 0.9992, 0.0399893, 0, 0.0399893, -0.9992, -0.68, 2.28, 3.7)
 fov = 75.0
 far = 600.0
-
-[node name="BusAudio" type="AudioStreamPlayer" parent="."]
-stream = SubResource("AudioStreamGenerator_bus")
-volume_db = -6.0

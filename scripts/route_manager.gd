@@ -5,12 +5,52 @@ signal fare_collected(amount: int, passengers: int)
 signal stage_changed(index: int, stage_name: String)
 signal status_message(text: String)
 
-const ROAD_WIDTH := 14.0
+const ROAD_WIDTH := 20.0
 const FINE_AMOUNT := 500
 const FINE_COOLDOWN_SEC := 8.0
 const BOARDING_DURATION := 3.0
-const FUEL_REFILL_RATE := 10.0
+const FUEL_REFILL_RATE := 14.0
 const FUEL_COST_PER_PERCENT := 15.0
+
+# Verified via tests/measure_assets.gd against res://assets/kenney/city_commercial & city_roads
+const COMMERCIAL_BUILDINGS: Array[Dictionary] = [
+	{"path": "res://assets/kenney/city_commercial/building-a.glb", "size": Vector3(0.8836, 1.2930, 0.9400), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
+	{"path": "res://assets/kenney/city_commercial/building-b.glb", "size": Vector3(0.9700, 1.2930, 0.9400), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
+	{"path": "res://assets/kenney/city_commercial/building-c.glb", "size": Vector3(0.8836, 0.8930, 1.0900), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
+	{"path": "res://assets/kenney/city_commercial/building-d.glb", "size": Vector3(0.8400, 1.2930, 0.9000), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
+	{"path": "res://assets/kenney/city_commercial/building-e.glb", "size": Vector3(1.6400, 0.8930, 1.0079), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
+	{"path": "res://assets/kenney/city_commercial/building-f.glb", "size": Vector3(0.8400, 1.6930, 1.0300), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
+	{"path": "res://assets/kenney/city_commercial/building-g.glb", "size": Vector3(0.9700, 1.6930, 0.9220), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
+	{"path": "res://assets/kenney/city_commercial/building-h.glb", "size": Vector3(0.8836, 1.2930, 1.0079), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
+	{"path": "res://assets/kenney/city_commercial/building-i.glb", "size": Vector3(1.2400, 1.6800, 1.3020), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
+	{"path": "res://assets/kenney/city_commercial/building-j.glb", "size": Vector3(2.0836, 1.6930, 1.3400), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
+	{"path": "res://assets/kenney/city_commercial/building-k.glb", "size": Vector3(2.0836, 1.4700, 0.9420), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
+	{"path": "res://assets/kenney/city_commercial/building-l.glb", "size": Vector3(1.3700, 2.2700, 1.4020), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": true},
+	{"path": "res://assets/kenney/city_commercial/building-m.glb", "size": Vector3(1.2400, 3.1500, 1.2420), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": true},
+	{"path": "res://assets/kenney/city_commercial/building-n.glb", "size": Vector3(2.3200, 2.4800, 1.8200), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": true},
+	{"path": "res://assets/kenney/city_commercial/building-skyscraper-a.glb", "size": Vector3(1.3600, 2.8800, 1.3600), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": true},
+	{"path": "res://assets/kenney/city_commercial/building-skyscraper-b.glb", "size": Vector3(1.3600, 4.4800, 1.3600), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": true},
+	{"path": "res://assets/kenney/city_commercial/building-skyscraper-c.glb", "size": Vector3(1.2800, 4.0800, 1.3879), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": true},
+	{"path": "res://assets/kenney/city_commercial/building-skyscraper-d.glb", "size": Vector3(1.2800, 5.4700, 1.3879), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": true},
+	{"path": "res://assets/kenney/city_commercial/building-skyscraper-e.glb", "size": Vector3(1.2950, 4.0800, 1.2420), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": true},
+]
+
+const STREETLIGHT_GLB := "res://assets/kenney/city_roads/light-curved.glb"
+const STREETLIGHT_HEIGHT := 0.6750
+const STREETLIGHT_TARGET_H := 6.5
+const BARRIER_GLB := "res://assets/kenney/city_roads/construction-barrier.glb"
+const BARRIER_HEIGHT := 0.1300
+const BARRIER_TARGET_H := 1.05
+const CONE_GLB := "res://assets/kenney/city_roads/construction-cone.glb"
+const CONE_HEIGHT := 0.0938
+const CONE_TARGET_H := 0.75
+
+const ASPHALT_COLOR_TEX := "res://assets/textures/asphalt/asphalt_color.jpg"
+const ASPHALT_NORMAL_TEX := "res://assets/textures/asphalt/asphalt_normal.jpg"
+const ASPHALT_ROUGH_TEX := "res://assets/textures/asphalt/asphalt_roughness.jpg"
+const SKY_HDRI_PATH := "res://assets/textures/sky/nairobi_sky.hdr"
+const AUDIO_FARE_CHIME := "res://assets/audio/fare_chime.wav"
+const AUDIO_RADAR_FINE := "res://assets/audio/radar_fine.wav"
 
 var speed_limit_kmh: int = 50
 var gross_fares: int = 0
@@ -43,6 +83,9 @@ var _stage_prompt_cooldown := 0.0
 var _fuel_cost_accum := 0.0
 var _fuel_prompt_cooldown := 0.0
 var _rng := RandomNumberGenerator.new()
+var _glb_cache: Dictionary = {}
+var _fare_audio: AudioStreamPlayer = null
+var _radar_audio: AudioStreamPlayer = null
 
 
 class TrafficLightNode extends Node3D:
@@ -108,6 +151,8 @@ func _ready() -> void:
 	_build_intersections()
 	_build_fuel_bay()
 	_build_nairobi_buildings()
+	_build_roadside_props()
+	_setup_route_audio()
 
 	_spawn_bus(shift_time)
 	_spawn_hud()
@@ -121,6 +166,22 @@ func _ready() -> void:
 	status_message.emit("Shift started (%s). Head to %s" % [shift_time.capitalize(), get_active_stage_name()])
 
 
+func _setup_route_audio() -> void:
+	_fare_audio = AudioStreamPlayer.new()
+	_fare_audio.name = "FareChimeAudio"
+	_fare_audio.volume_db = -4.0
+	if ResourceLoader.exists(AUDIO_FARE_CHIME):
+		_fare_audio.stream = load(AUDIO_FARE_CHIME)
+	add_child(_fare_audio)
+
+	_radar_audio = AudioStreamPlayer.new()
+	_radar_audio.name = "RadarFineAudio"
+	_radar_audio.volume_db = -3.0
+	if ResourceLoader.exists(AUDIO_RADAR_FINE):
+		_radar_audio.stream = load(AUDIO_RADAR_FINE)
+	add_child(_radar_audio)
+
+
 func _read_shift_time() -> String:
 	var save_mgr := get_node_or_null("/root/SaveManager")
 	if save_mgr != null and "selected_shift_time" in save_mgr:
@@ -131,46 +192,116 @@ func _read_shift_time() -> String:
 
 
 func _setup_environment(shift_time: String) -> void:
-	var sky_mat := ProceduralSkyMaterial.new()
 	var sun := DirectionalLight3D.new()
 	sun.name = "SunLight"
-	sun.shadow_enabled = false
+	var is_mobile := OS.has_feature("android") or OS.has_feature("ios")
+	var gfx_quality := "high"
+	var save_mgr := get_node_or_null("/root/SaveManager")
+	if save_mgr != null and save_mgr.has_method("get_graphics_quality"):
+		gfx_quality = str(save_mgr.call("get_graphics_quality"))
+	var high_gfx := (not is_mobile) and (gfx_quality != "low")
+
+	if high_gfx:
+		sun.shadow_enabled = true
+		sun.directional_shadow_max_distance = 75.0
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		sun.shadow_bias = 0.05
+	else:
+		sun.shadow_enabled = false
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	sky.sky_material = sky_mat
+	var has_hdri := ResourceLoader.exists(SKY_HDRI_PATH)
+	var pano_mat: PanoramaSkyMaterial = null
+	var proc_mat: ProceduralSkyMaterial = null
+	if has_hdri:
+		pano_mat = PanoramaSkyMaterial.new()
+		pano_mat.panorama = load(SKY_HDRI_PATH)
+		sky.sky_material = pano_mat
+	else:
+		proc_mat = ProceduralSkyMaterial.new()
+		sky.sky_material = proc_mat
 	env.sky = sky
+
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = 85.0
+	env.fog_depth_end = 450.0
+	env.fog_sky_affect = 0.28
+
+	env.glow_enabled = high_gfx
+	env.glow_intensity = 0.7
+	env.glow_bloom = 0.06
+	env.glow_hdr_threshold = 1.0
 
 	match shift_time:
 		"sunset":
-			sky_mat.sky_top_color = Color(0.26, 0.24, 0.45)
-			sky_mat.sky_horizon_color = Color(0.95, 0.52, 0.24)
-			sky_mat.ground_bottom_color = Color(0.18, 0.14, 0.12)
-			sky_mat.ground_horizon_color = Color(0.76, 0.40, 0.20)
-			sun.light_color = Color(1.0, 0.68, 0.42)
-			sun.light_energy = 1.05
+			if pano_mat != null:
+				pano_mat.energy_multiplier = 0.65
+			elif proc_mat != null:
+				proc_mat.sky_top_color = Color(0.24, 0.22, 0.44)
+				proc_mat.sky_horizon_color = Color(0.95, 0.52, 0.24)
+				proc_mat.sky_curve = 0.12
+				proc_mat.sky_energy_multiplier = 1.15
+				proc_mat.ground_bottom_color = Color(0.18, 0.14, 0.12)
+				proc_mat.ground_horizon_color = Color(0.76, 0.40, 0.20)
+				proc_mat.sun_angle_max = 35.0
+			env.background_energy_multiplier = 0.48
+			env.ambient_light_sky_contribution = 0.55
+			env.ambient_light_color = Color(0.95, 0.58, 0.34)
+			env.ambient_light_energy = 0.72
+			env.tonemap_exposure = 1.0
+			env.tonemap_white = 5.0
+			sun.light_color = Color(1.0, 0.66, 0.40)
+			sun.light_energy = 1.15
 			sun.rotation_degrees = Vector3(-16.0, -35.0, 0.0)
-			env.ambient_light_energy = 0.75
+			env.fog_light_color = Color(0.92, 0.56, 0.30)
 		"night":
-			sky_mat.sky_top_color = Color(0.02, 0.04, 0.10)
-			sky_mat.sky_horizon_color = Color(0.06, 0.09, 0.18)
-			sky_mat.ground_bottom_color = Color(0.02, 0.02, 0.04)
-			sky_mat.ground_horizon_color = Color(0.05, 0.07, 0.13)
+			if pano_mat != null:
+				pano_mat.energy_multiplier = 0.12
+			elif proc_mat != null:
+				proc_mat.sky_top_color = Color(0.015, 0.03, 0.08)
+				proc_mat.sky_horizon_color = Color(0.05, 0.08, 0.16)
+				proc_mat.sky_curve = 0.20
+				proc_mat.sky_energy_multiplier = 0.45
+				proc_mat.ground_bottom_color = Color(0.015, 0.015, 0.03)
+				proc_mat.ground_horizon_color = Color(0.04, 0.06, 0.11)
+				proc_mat.sun_angle_max = 18.0
+			env.background_energy_multiplier = 0.08
+			env.ambient_light_sky_contribution = 0.25
+			env.ambient_light_color = Color(0.18, 0.26, 0.45)
+			env.ambient_light_energy = 0.38
+			env.tonemap_exposure = 0.9
+			env.tonemap_white = 4.0
 			sun.light_color = Color(0.55, 0.68, 0.95)
-			sun.light_energy = 0.42
+			sun.light_energy = 0.40
 			sun.rotation_degrees = Vector3(-48.0, 25.0, 0.0)
-			env.ambient_light_energy = 0.45
+			env.fog_light_color = Color(0.06, 0.09, 0.18)
 		_:
-			sky_mat.sky_top_color = Color(0.24, 0.56, 0.90)
-			sky_mat.sky_horizon_color = Color(0.68, 0.84, 0.96)
-			sky_mat.ground_bottom_color = Color(0.28, 0.24, 0.18)
-			sky_mat.ground_horizon_color = Color(0.58, 0.64, 0.68)
-			sun.light_color = Color(1.0, 0.97, 0.90)
-			sun.light_energy = 1.35
-			sun.rotation_degrees = Vector3(-55.0, -30.0, 0.0)
+			if pano_mat != null:
+				pano_mat.energy_multiplier = 1.05
+			elif proc_mat != null:
+				proc_mat.sky_top_color = Color(0.22, 0.54, 0.88)
+				proc_mat.sky_horizon_color = Color(0.74, 0.84, 0.92)
+				proc_mat.sky_curve = 0.15
+				proc_mat.sky_energy_multiplier = 1.1
+				proc_mat.ground_bottom_color = Color(0.28, 0.24, 0.18)
+				proc_mat.ground_horizon_color = Color(0.65, 0.64, 0.58)
+				proc_mat.sun_angle_max = 28.0
+			env.background_energy_multiplier = 1.0
+			env.ambient_light_sky_contribution = 0.85
+			env.ambient_light_color = Color(0.88, 0.92, 0.98)
 			env.ambient_light_energy = 0.85
+			env.tonemap_exposure = 1.05
+			env.tonemap_white = 6.0
+			sun.light_color = Color(1.0, 0.97, 0.90)
+			sun.light_energy = 1.40
+			sun.rotation_degrees = Vector3(-55.0, -30.0, 0.0)
+			env.fog_light_color = Color(0.85, 0.78, 0.65)
 
 	var world_env := WorldEnvironment.new()
 	world_env.name = "WorldEnvironment"
@@ -265,8 +396,27 @@ func _build_ground_and_road() -> void:
 	var curb_st := SurfaceTool.new()
 	curb_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
+	var yellow_curb_st := SurfaceTool.new()
+	yellow_curb_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var black_curb_st := SurfaceTool.new()
+	black_curb_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var murram_st := SurfaceTool.new()
+	murram_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
 	var dash_st := SurfaceTool.new()
 	dash_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var hazard_zones: Array[Vector2] = [
+		Vector2(-140.0, -200.0),
+		Vector2(280.0, -10.0),
+		Vector2(20.0, 220.0),
+		Vector2(-340.0, 90.0),
+		Vector2(-340.0, -110.0),
+		Vector2(80.0, -200.0),
+		Vector2(-170.0, 220.0),
+	]
 
 	for i in range(n):
 		var i_next := (i + 1) % n
@@ -280,19 +430,47 @@ func _build_ground_and_road() -> void:
 
 		_add_quad(asphalt_st, c0 + l0 * half_w, c0 - l0 * half_w, c1 - l1 * half_w, c1 + l1 * half_w)
 
-		# Yellow edge lines along both edges
+		# Yellow edge lines along both outer edges + double solid yellow center median
 		var y0 := Vector3(p0.x, 0.024, p0.y)
 		var y1 := Vector3(p1.x, 0.024, p1.y)
 		_add_quad(yellow_st, y0 + l0 * (half_w - 0.18), y0 + l0 * (half_w - 0.38), y1 + l1 * (half_w - 0.38), y1 + l1 * (half_w - 0.18))
 		_add_quad(yellow_st, y0 - l0 * (half_w - 0.38), y0 - l0 * (half_w - 0.18), y1 - l1 * (half_w - 0.18), y1 - l1 * (half_w - 0.38))
+		_add_quad(yellow_st, y0 + l0 * 0.31, y0 + l0 * 0.17, y1 + l1 * 0.17, y1 + l1 * 0.31)
+		_add_quad(yellow_st, y0 - l0 * 0.17, y0 - l0 * 0.31, y1 - l1 * 0.31, y1 - l1 * 0.17)
 
-		# Raised concrete curbs (left and right sides)
-		_add_curb_segment(curb_st, p0, p1, l0, l1, half_w, half_w + 0.9)
-		_add_curb_segment(curb_st, p0, p1, -l0, -l1, half_w, half_w + 0.9)
+		# Warm Kenyan red-earth (murram) shoulders outside both curbs
+		var m0 := Vector3(p0.x, 0.005, p0.y)
+		var m1 := Vector3(p1.x, 0.005, p1.y)
+		_add_quad(murram_st, m0 + l0 * (half_w + 3.5), m0 + l0 * (half_w + 0.9), m1 + l1 * (half_w + 0.9), m1 + l1 * (half_w + 3.5))
+		_add_quad(murram_st, m0 - l0 * (half_w + 0.9), m0 - l0 * (half_w + 3.5), m1 - l1 * (half_w + 3.5), m1 - l1 * (half_w + 0.9))
 
-		# Dashed white center line (subdivide long segments cleanly)
+		# Raised curbs: alternating yellow/black near stages & intersections, concrete elsewhere
+		var mid2 := (p0 + p1) * 0.5
+		var near_hazard := false
+		for hz in hazard_zones:
+			if mid2.distance_to(hz) < 24.0:
+				near_hazard = true
+				break
+		if near_hazard:
+			var curb_subs := 5
+			for cs in range(curb_subs):
+				var ct0 := float(cs) / float(curb_subs)
+				var ct1 := float(cs + 1) / float(curb_subs)
+				var cp0 := p0.lerp(p1, ct0)
+				var cp1 := p0.lerp(p1, ct1)
+				var cl0 := l0.lerp(l1, ct0).normalized()
+				var cl1 := l0.lerp(l1, ct1).normalized()
+				var target_st := yellow_curb_st if ((i * curb_subs + cs) % 2 == 0) else black_curb_st
+				_add_curb_segment(target_st, cp0, cp1, cl0, cl1, half_w, half_w + 0.9)
+				_add_curb_segment(target_st, cp0, cp1, -cl0, -cl1, half_w, half_w + 0.9)
+		else:
+			_add_curb_segment(curb_st, p0, p1, l0, l1, half_w, half_w + 0.9)
+			_add_curb_segment(curb_st, p0, p1, -l0, -l1, half_w, half_w + 0.9)
+
+		# Two dashed white lane-divider lines at +5.0m and -5.0m (separating inner fast & outer slow lanes)
 		var seg_len := p0.distance_to(p1)
 		var dash_count := maxi(1, int(round(seg_len / 7.0)))
+		var lane_div := ROAD_WIDTH * 0.25 # 5.0m for 20.0m 4-lane corridor
 		for d in range(dash_count):
 			var t0 := float(d) / float(dash_count)
 			var t1 := (float(d) + 0.52) / float(dash_count)
@@ -301,11 +479,46 @@ func _build_ground_and_road() -> void:
 			var dl := l0.lerp(l1, (t0 + t1) * 0.5).normalized()
 			var dc0 := Vector3(dp0.x, 0.026, dp0.y)
 			var dc1 := Vector3(dp1.x, 0.026, dp1.y)
-			_add_quad(dash_st, dc0 + dl * 0.12, dc0 - dl * 0.12, dc1 - dl * 0.12, dc1 + dl * 0.12)
+			var c_left0 := dc0 + dl * lane_div
+			var c_left1 := dc1 + dl * lane_div
+			_add_quad(dash_st, c_left0 + dl * 0.11, c_left0 - dl * 0.11, c_left1 - dl * 0.11, c_left1 + dl * 0.11)
+			var c_right0 := dc0 - dl * lane_div
+			var c_right1 := dc1 - dl * lane_div
+			_add_quad(dash_st, c_right0 + dl * 0.11, c_right0 - dl * 0.11, c_right1 - dl * 0.11, c_right1 + dl * 0.11)
 
 	var asphalt_mat := StandardMaterial3D.new()
-	asphalt_mat.albedo_color = Color(0.14, 0.15, 0.17)
-	asphalt_mat.roughness = 0.88
+	if ResourceLoader.exists(ASPHALT_COLOR_TEX) and ResourceLoader.exists(ASPHALT_NORMAL_TEX) and ResourceLoader.exists(ASPHALT_ROUGH_TEX):
+		asphalt_mat.albedo_color = Color.WHITE
+		asphalt_mat.albedo_texture = load(ASPHALT_COLOR_TEX)
+		asphalt_mat.normal_enabled = true
+		asphalt_mat.normal_texture = load(ASPHALT_NORMAL_TEX)
+		asphalt_mat.normal_scale = 0.85
+		asphalt_mat.roughness = 1.0
+		asphalt_mat.roughness_texture = load(ASPHALT_ROUGH_TEX)
+		asphalt_mat.uv1_triplanar = true
+		asphalt_mat.uv1_world_triplanar = true
+		asphalt_mat.uv1_scale = Vector3(0.22, 0.22, 0.22)
+	else:
+		var asphalt_noise := FastNoiseLite.new()
+		asphalt_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
+		asphalt_noise.seed = 3301
+		asphalt_noise.frequency = 0.09
+		asphalt_noise.fractal_octaves = 4
+		var asphalt_ramp := Gradient.new()
+		asphalt_ramp.set_color(0, Color(0.09, 0.095, 0.105))
+		asphalt_ramp.set_color(1, Color(0.23, 0.23, 0.24))
+		var asphalt_albedo_tex := NoiseTexture2D.new()
+		asphalt_albedo_tex.width = 512
+		asphalt_albedo_tex.height = 512
+		asphalt_albedo_tex.seamless = true
+		asphalt_albedo_tex.noise = asphalt_noise
+		asphalt_albedo_tex.color_ramp = asphalt_ramp
+		asphalt_mat.albedo_color = Color.WHITE
+		asphalt_mat.albedo_texture = asphalt_albedo_tex
+		asphalt_mat.roughness = 0.88
+		asphalt_mat.uv1_triplanar = true
+		asphalt_mat.uv1_world_triplanar = true
+		asphalt_mat.uv1_scale = Vector3(0.18, 0.18, 0.18)
 	_commit_mesh(asphalt_st, "RoadAsphalt", asphalt_mat)
 
 	var yellow_mat := StandardMaterial3D.new()
@@ -317,6 +530,21 @@ func _build_ground_and_road() -> void:
 	curb_mat.albedo_color = Color(0.55, 0.56, 0.54)
 	curb_mat.roughness = 0.9
 	_commit_mesh(curb_st, "RoadCurbs", curb_mat)
+
+	var yellow_curb_mat := StandardMaterial3D.new()
+	yellow_curb_mat.albedo_color = Color(0.95, 0.76, 0.10)
+	yellow_curb_mat.roughness = 0.72
+	_commit_mesh(yellow_curb_st, "RoadCurbsYellow", yellow_curb_mat)
+
+	var black_curb_mat := StandardMaterial3D.new()
+	black_curb_mat.albedo_color = Color(0.10, 0.10, 0.12)
+	black_curb_mat.roughness = 0.75
+	_commit_mesh(black_curb_st, "RoadCurbsBlack", black_curb_mat)
+
+	var murram_mat := StandardMaterial3D.new()
+	murram_mat.albedo_color = Color(0.54, 0.30, 0.19)
+	murram_mat.roughness = 0.94
+	_commit_mesh(murram_st, "RoadMurramShoulders", murram_mat)
 
 	var white_mat := StandardMaterial3D.new()
 	white_mat.albedo_color = Color(0.92, 0.93, 0.95)
@@ -402,8 +630,8 @@ func _build_stages() -> void:
 		var left_dir := Vector3.UP.cross(fwd).normalized()
 		var basis := Basis(left_dir, Vector3.UP, fwd).orthonormalized()
 
-		# Zone covers the left lane & curb so stopping in the left lane cleanly registers.
-		var zone_pos := center_pos + left_dir * 4.2
+		# Zone covers the outer left bus lane & curb so stopping in the outer bus lane cleanly registers.
+		var zone_pos := center_pos + left_dir * (ROAD_WIDTH * 0.375)
 		var curb_pos := center_pos + left_dir * (ROAD_WIDTH * 0.5 + 2.4)
 
 		var stage_root := Node3D.new()
@@ -446,13 +674,44 @@ func _build_stages() -> void:
 
 		var roof_mesh := MeshInstance3D.new()
 		var roof_box := BoxMesh.new()
-		roof_box.size = Vector3(2.8, 0.2, 9.0)
+		roof_box.size = Vector3(2.9, 0.16, 9.2)
 		var roof_mat := StandardMaterial3D.new()
-		roof_mat.albedo_color = Color(0.12, 0.42, 0.25)
+		roof_mat.albedo_color = Color(0.24, 0.42, 0.32)
+		roof_mat.metallic = 0.55
+		roof_mat.roughness = 0.38
 		roof_mesh.mesh = roof_box
 		roof_mesh.material_override = roof_mat
-		roof_mesh.position = Vector3(0.0, 3.2, 0.0)
+		roof_mesh.position = Vector3(0.0, 3.22, 0.0)
 		shelter.add_child(roof_mesh)
+
+		var rib_box := BoxMesh.new()
+		rib_box.size = Vector3(2.95, 0.05, 0.12)
+		var rib_mat := StandardMaterial3D.new()
+		rib_mat.albedo_color = Color(0.32, 0.48, 0.38)
+		rib_mat.metallic = 0.65
+		rib_mat.roughness = 0.32
+		for r_z in [-3.6, -2.4, -1.2, 0.0, 1.2, 2.4, 3.6]:
+			var rib := MeshInstance3D.new()
+			rib.mesh = rib_box
+			rib.material_override = rib_mat
+			rib.position = Vector3(0.0, 3.31, r_z)
+			shelter.add_child(rib)
+
+		var post_mesh := CylinderMesh.new()
+		post_mesh.top_radius = 0.09
+		post_mesh.bottom_radius = 0.09
+		post_mesh.height = 3.2
+		post_mesh.radial_segments = 8
+		var post_mat := StandardMaterial3D.new()
+		post_mat.albedo_color = Color(0.26, 0.28, 0.30)
+		post_mat.metallic = 0.6
+		post_mat.roughness = 0.4
+		for p_z in [-3.8, 3.8]:
+			var post := MeshInstance3D.new()
+			post.mesh = post_mesh
+			post.material_override = post_mat
+			post.position = Vector3(0.85, 1.6, p_z)
+			shelter.add_child(post)
 
 		var beacon := MeshInstance3D.new()
 		var beacon_box := BoxMesh.new()
@@ -473,11 +732,64 @@ func _build_stages() -> void:
 		label.position = Vector3(0.0, 7.6, 0.0)
 		shelter.add_child(label)
 
+		var pax_colors: Array[Color] = [
+			Color(0.86, 0.24, 0.20),
+			Color(0.18, 0.56, 0.82),
+			Color(0.92, 0.72, 0.16),
+			Color(0.22, 0.68, 0.38),
+			Color(0.75, 0.34, 0.68),
+		]
+		var pax_skin_mat := StandardMaterial3D.new()
+		pax_skin_mat.albedo_color = Color(0.36, 0.22, 0.14)
+		pax_skin_mat.roughness = 0.8
+
+		var pax_body_mesh := CapsuleMesh.new()
+		pax_body_mesh.radius = 0.22
+		pax_body_mesh.height = 1.5
+		pax_body_mesh.radial_segments = 6
+		pax_body_mesh.rings = 2
+
+		var pax_head_mesh := SphereMesh.new()
+		pax_head_mesh.radius = 0.14
+		pax_head_mesh.height = 0.28
+		pax_head_mesh.radial_segments = 6
+		pax_head_mesh.rings = 4
+
+		var pax_list: Array[Dictionary] = []
+		var pax_count := _rng.randi_range(3, 5)
+		for p_i in range(pax_count):
+			var fig := Node3D.new()
+			fig.name = "StagePax_%d_%d" % [i + 1, p_i]
+			var body_mi := MeshInstance3D.new()
+			body_mi.mesh = pax_body_mesh
+			var shirt_mat := StandardMaterial3D.new()
+			shirt_mat.albedo_color = pax_colors[(i + p_i) % pax_colors.size()]
+			shirt_mat.roughness = 0.75
+			body_mi.material_override = shirt_mat
+			body_mi.position = Vector3(0.0, 0.75, 0.0)
+			fig.add_child(body_mi)
+
+			var head_mi := MeshInstance3D.new()
+			head_mi.mesh = pax_head_mesh
+			head_mi.material_override = pax_skin_mat
+			head_mi.position = Vector3(0.0, 1.62, 0.0)
+			fig.add_child(head_mi)
+
+			var local_off := Vector3(_rng.randf_range(-0.7, 0.7), 0.0, _rng.randf_range(-3.2, 3.2))
+			var home_pos := shelter.position + shelter.basis * local_off
+			fig.position = home_pos
+			fig.basis = basis
+			add_child(fig)
+			pax_list.append({"node": fig, "home": home_pos})
+
 		_stage_entries.append({
 			"area": area,
 			"world_pos": zone_pos,
 			"marker_mat": marker_mat,
 			"beacon": beacon,
+			"pax": pax_list,
+			"pax_state": "home",
+			"pax_tweens": [],
 		})
 
 
@@ -567,13 +879,13 @@ func _build_intersections() -> void:
 		cross.basis = basis
 		add_child(cross)
 
-		# White stop line just before intersection on left lane
+		# White stop line covering both forward lanes just before intersection
 		var stop_line := MeshInstance3D.new()
 		var stop_box := BoxMesh.new()
-		stop_box.size = Vector3(ROAD_WIDTH * 0.45, 0.03, 0.65)
+		stop_box.size = Vector3(ROAD_WIDTH * 0.48, 0.03, 0.65)
 		stop_line.mesh = stop_box
 		stop_line.material_override = stop_line_mat
-		stop_line.position = pos - fwd * 8.0 + left_dir * 3.5 + Vector3(0.0, 0.02, 0.0)
+		stop_line.position = pos - fwd * 8.0 + left_dir * (ROAD_WIDTH * 0.25) + Vector3(0.0, 0.02, 0.0)
 		stop_line.basis = basis
 		add_child(stop_line)
 
@@ -613,7 +925,7 @@ func _build_intersections() -> void:
 		stop_bar.position = Vector3(-(ROAD_WIDTH * 0.25 + 1.5), 1.0, -14.5)
 		var bar_col := CollisionShape3D.new()
 		var bar_shape := BoxShape3D.new()
-		bar_shape.size = Vector3(ROAD_WIDTH * 0.48, 2.0, 0.6)
+		bar_shape.size = Vector3(ROAD_WIDTH * 0.49, 2.0, 0.6)
 		bar_col.shape = bar_shape
 		stop_bar.add_child(bar_col)
 		light_node.add_child(stop_bar)
@@ -624,7 +936,7 @@ func _build_intersections() -> void:
 		oncoming_stop_bar.position = Vector3(-(ROAD_WIDTH * 0.75 + 1.5), 1.0, 1.5)
 		var obar_col := CollisionShape3D.new()
 		var obar_shape := BoxShape3D.new()
-		obar_shape.size = Vector3(ROAD_WIDTH * 0.48, 2.0, 0.6)
+		obar_shape.size = Vector3(ROAD_WIDTH * 0.49, 2.0, 0.6)
 		obar_col.shape = obar_shape
 		oncoming_stop_bar.add_child(obar_col)
 		light_node.add_child(oncoming_stop_bar)
@@ -635,14 +947,14 @@ func _build_intersections() -> void:
 		add_child(light_node)
 		_traffic_lights.append(light_node)
 
-		# Red-light violation detector Area3D just past the stop line
+		# Red-light violation detector Area3D covering both forward lanes just past stop line
 		var detector := Area3D.new()
 		detector.name = "RedLightDetector_%d" % (i + 1)
-		detector.position = pos - fwd * 5.0 + left_dir * 3.5
+		detector.position = pos - fwd * 5.0 + left_dir * (ROAD_WIDTH * 0.25)
 		detector.basis = basis
 		var det_col := CollisionShape3D.new()
 		var det_shape := BoxShape3D.new()
-		det_shape.size = Vector3(ROAD_WIDTH * 0.5, 4.0, 4.5)
+		det_shape.size = Vector3(ROAD_WIDTH * 0.49, 4.0, 4.5)
 		det_col.shape = det_shape
 		det_col.position = Vector3(0.0, 1.5, 0.0)
 		detector.add_child(det_col)
@@ -680,7 +992,7 @@ func _build_fuel_bay() -> void:
 
 	var bay_root := Node3D.new()
 	bay_root.name = "DieselFuelBay"
-	bay_root.position = center_pos + left_dir * 4.5
+	bay_root.position = center_pos + left_dir * (ROAD_WIDTH * 0.375)
 	bay_root.basis = basis
 	add_child(bay_root)
 
@@ -712,7 +1024,7 @@ func _build_fuel_bay() -> void:
 	pump_mesh.size = Vector3(1.4, 2.4, 3.2)
 	pump.mesh = pump_mesh
 	pump.material_override = green_glow
-	pump.position = Vector3(ROAD_WIDTH * 0.5 - 0.5, 1.2, 0.0)
+	pump.position = Vector3(ROAD_WIDTH * 0.125 + 1.8, 1.2, 0.0)
 	bay_root.add_child(pump)
 
 	var label := Label3D.new()
@@ -721,46 +1033,123 @@ func _build_fuel_bay() -> void:
 	label.pixel_size = 0.015
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.modulate = Color(0.35, 1.0, 0.55)
-	label.position = Vector3(ROAD_WIDTH * 0.5 - 0.5, 3.6, 0.0)
+	label.position = Vector3(ROAD_WIDTH * 0.125 + 1.8, 3.6, 0.0)
 	bay_root.add_child(label)
 
 
 func _build_nairobi_buildings() -> void:
-	# MultiMesh low-poly buildings outside the road corridor for Intel Iris Xe efficiency.
-	var palettes: Array[Color] = [
-		Color(0.68, 0.65, 0.60), # Concrete tower
-		Color(0.36, 0.48, 0.62), # Glass CBD facade
-		Color(0.72, 0.46, 0.34), # Terracotta / brick
-	]
-
-	var transforms_by_palette: Array[Array] = [[], [], []]
 	var build_rng := RandomNumberGenerator.new()
 	build_rng.seed = 332026
 
+	var available_cbd: Array[Dictionary] = []
+	var available_suburb: Array[Dictionary] = []
+	for entry in COMMERCIAL_BUILDINGS:
+		var p: String = str(entry["path"])
+		if ResourceLoader.exists(p):
+			if bool(entry["cbd"]):
+				available_cbd.append(entry)
+			else:
+				available_suburb.append(entry)
+	if available_cbd.is_empty():
+		available_cbd = available_suburb
+
+	if available_suburb.is_empty() and available_cbd.is_empty():
+		_build_fallback_nairobi_buildings(build_rng)
+		return
+
+	var transforms_by_path: Dictionary = {}
+	var placed_count := 0
+	var fuel_pos := Vector2(-80.0, 220.0)
+	var kicc_pos := Vector2(-90.0, -145.0)
+
+	for _attempt in range(750):
+		if placed_count >= 120:
+			break
+		var x := build_rng.randf_range(-440.0, 380.0)
+		var z := build_rng.randf_range(-300.0, 320.0)
+		var p2 := Vector2(x, z)
+
+		# Avoid cross-road strips near intersections
+		if absf(x - 80.0) < 16.0 and absf(z - (-200.0)) < 58.0:
+			continue
+		if absf(x - (-170.0)) < 16.0 and absf(z - 220.0) < 58.0:
+			continue
+		if p2.distance_to(fuel_pos) < 22.0 or p2.distance_to(kicc_pos) < 24.0:
+			continue
+
+		var near_stage := false
+		for st_entry in _stage_entries:
+			var st_pos: Vector3 = st_entry["world_pos"]
+			if p2.distance_to(Vector2(st_pos.x, st_pos.z)) < 22.0:
+				near_stage = true
+				break
+		if near_stage:
+			continue
+
+		var in_cbd := (z < -90.0 and x > -260.0 and x < 240.0)
+		var pool: Array[Dictionary] = available_cbd if (in_cbd and not available_cbd.is_empty()) else available_suburb
+		if pool.is_empty():
+			pool = available_cbd
+		var chosen: Dictionary = pool[build_rng.randi() % pool.size()]
+
+		var floors := build_rng.randi_range(5, 8) if in_cbd else build_rng.randi_range(2, 4)
+		var target_h := float(floors) * 3.2
+		var sz: Vector3 = chosen["size"]
+		var min_y: float = float(chosen["min_y"])
+		var center_xz: Vector2 = chosen["center"]
+		var s := target_h / maxf(sz.y, 0.01)
+		var footprint_r := 0.5 * Vector2(sz.x, sz.z).length() * s
+
+		if _distance_to_road(p2) < maxf(26.5, ROAD_WIDTH * 0.5 + 3.5 + 3.0 + footprint_r):
+			continue
+
+		var nearest := _nearest_road_point(p2)
+		var dir2 := nearest - p2
+		var yaw := atan2(dir2.x, dir2.y) if dir2.length_squared() > 0.0001 else 0.0
+
+		var b_basis := Basis(Vector3.UP, yaw) * Basis().scaled(Vector3.ONE * s)
+		var offset := b_basis * Vector3(-center_xz.x, -min_y, -center_xz.y)
+		var b_xform := Transform3D(b_basis, Vector3(x, 0.0, z) + offset)
+
+		var b_path: String = str(chosen["path"])
+		if not transforms_by_path.has(b_path):
+			var arr: Array[Transform3D] = []
+			transforms_by_path[b_path] = arr
+		(transforms_by_path[b_path] as Array[Transform3D]).append(b_xform)
+		placed_count += 1
+
+	var b_idx := 0
+	for b_path_key in transforms_by_path.keys():
+		var b_path := str(b_path_key)
+		var list: Array[Transform3D] = transforms_by_path[b_path]
+		_add_multimesh_group(b_path, list, "KenneyBuilding_%d" % b_idx)
+		b_idx += 1
+
+	_build_kicc_landmark()
+
+
+func _build_fallback_nairobi_buildings(build_rng: RandomNumberGenerator) -> void:
+	var palettes: Array[Color] = [
+		Color(0.68, 0.65, 0.60),
+		Color(0.36, 0.48, 0.62),
+		Color(0.72, 0.46, 0.34),
+	]
+	var transforms_by_palette: Array[Array] = [[], [], []]
 	var candidates := 0
 	for _attempt in range(500):
-		if candidates >= 140:
+		if candidates >= 120:
 			break
 		var x := build_rng.randf_range(-430.0, 370.0)
 		var z := build_rng.randf_range(-290.0, 310.0)
 		var p2 := Vector2(x, z)
 		if _distance_to_road(p2) < 22.0:
 			continue
-		# Avoid cross-road strips near intersections
-		if absf(x - 80.0) < 14.0 and absf(z - (-200.0)) < 55.0:
-			continue
-		if absf(x - (-170.0)) < 14.0 and absf(z - 220.0) < 55.0:
-			continue
-
 		var in_cbd := (z < -90.0 and x > -260.0 and x < 240.0)
-		var w := build_rng.randf_range(12.0, 26.0)
-		var d := build_rng.randf_range(12.0, 26.0)
-		var h := build_rng.randf_range(18.0, 58.0) if in_cbd else build_rng.randf_range(7.0, 22.0)
-
-		var b_basis := Basis().scaled(Vector3(w, h, d))
-		var b_xform := Transform3D(b_basis, Vector3(x, h * 0.5, z))
-		var p_idx := build_rng.randi() % palettes.size()
-		transforms_by_palette[p_idx].append(b_xform)
+		var w := build_rng.randf_range(12.0, 24.0)
+		var d := build_rng.randf_range(12.0, 24.0)
+		var h := build_rng.randf_range(16.0, 26.0) if in_cbd else build_rng.randf_range(6.4, 12.8)
+		var b_xform := Transform3D(Basis().scaled(Vector3(w, h, d)), Vector3(x, h * 0.5, z))
+		transforms_by_palette[build_rng.randi() % palettes.size()].append(b_xform)
 		candidates += 1
 
 	for p_idx in range(palettes.size()):
@@ -779,12 +1168,15 @@ func _build_nairobi_buildings() -> void:
 		mm.instance_count = list.size()
 		for idx in range(list.size()):
 			mm.set_instance_transform(idx, list[idx])
-
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "CityBuildings_%d" % p_idx
 		mmi.multimesh = mm
 		add_child(mmi)
 
+	_build_kicc_landmark()
+
+
+func _build_kicc_landmark() -> void:
 	# Iconic KICC-style tower near Kencom CBD (outside road loop)
 	var kicc := MeshInstance3D.new()
 	kicc.name = "KICC_Landmark"
@@ -800,6 +1192,242 @@ func _build_nairobi_buildings() -> void:
 	kicc.material_override = kicc_mat
 	kicc.position = Vector3(-90.0, 38.0, -145.0)
 	add_child(kicc)
+
+
+func _build_roadside_props() -> void:
+	var n := _road_polyline.size()
+	if n < 3:
+		return
+
+	var light_xforms: Array[Transform3D] = []
+	var barrier_xforms: Array[Transform3D] = []
+	var cone_xforms: Array[Transform3D] = []
+	var tree_trunk_xforms: Array[Transform3D] = []
+	var tree_canopy_xforms: Array[Transform3D] = []
+
+	var skip_points: Array[Vector2] = [
+		Vector2(-80.0, 220.0),   # Diesel Fuel Bay
+		Vector2(80.0, -200.0),   # Intersection 1
+		Vector2(-170.0, 220.0),  # Intersection 2
+	]
+	for st in _stage_entries:
+		var p3: Vector3 = st["world_pos"]
+		skip_points.append(Vector2(p3.x, p3.z))
+	for rd in _radar_entries:
+		var rp3: Vector3 = rd["world_pos"]
+		skip_points.append(Vector2(rp3.x, rp3.z))
+	for tl in _traffic_lights:
+		if tl is Node3D:
+			var tp3: Vector3 = (tl as Node3D).position
+			skip_points.append(Vector2(tp3.x, tp3.z))
+
+	var loop_centroid := Vector2(-30.0, 10.0)
+	var half_w := ROAD_WIDTH * 0.5
+	var accum_dist := 0.0
+	var next_prop_dist := 20.0
+	var slot_idx := 0
+
+	for i in range(n):
+		var p0 := _road_polyline[i]
+		var p1 := _road_polyline[(i + 1) % n]
+		var seg_len := p0.distance_to(p1)
+		if seg_len < 0.01:
+			continue
+		var left3 := _get_left_dir(i)
+		var left2 := Vector2(left3.x, left3.z).normalized()
+
+		while accum_dist + seg_len >= next_prop_dist:
+			var t := (next_prop_dist - accum_dist) / seg_len
+			var pt2 := p0.lerp(p1, t)
+
+			var cand_pos := pt2 + left2 * 10.0
+			var cand_neg := pt2 - left2 * 10.0
+			var outer2 := left2 if cand_pos.distance_to(loop_centroid) >= cand_neg.distance_to(loop_centroid) else -left2
+
+			var blocked := false
+			for sp in skip_points:
+				if pt2.distance_to(sp) < 18.0:
+					blocked = true
+					break
+
+			if not blocked:
+				var to_road2 := -outer2
+				# light-curved.glb arm extends along -Z -> align -Z toward road
+				var light_yaw := atan2(-to_road2.x, -to_road2.y)
+				var light_pos2 := pt2 + outer2 * (half_w + 0.9 + 0.8)
+				var light_scale := STREETLIGHT_TARGET_H / STREETLIGHT_HEIGHT
+				var light_xform := Transform3D(
+					Basis(Vector3.UP, light_yaw) * Basis().scaled(Vector3.ONE * light_scale),
+					Vector3(light_pos2.x, 0.0, light_pos2.y)
+				)
+				light_xforms.append(light_xform)
+
+				if slot_idx % 2 == 1:
+					var tree_pos2 := pt2 + outer2 * (half_w + 0.9 + 4.5)
+					var tree_h := 4.4 + float(slot_idx % 3) * 0.9
+					var trunk_h := tree_h * 0.48
+					tree_trunk_xforms.append(Transform3D(
+						Basis().scaled(Vector3(1.0, trunk_h, 1.0)),
+						Vector3(tree_pos2.x, trunk_h * 0.5, tree_pos2.y)
+					))
+					var canopy_r := 1.65 + float(slot_idx % 2) * 0.35
+					tree_canopy_xforms.append(Transform3D(
+						Basis().scaled(Vector3(canopy_r, canopy_r * 1.15, canopy_r)),
+						Vector3(tree_pos2.x, trunk_h + canopy_r * 0.75, tree_pos2.y)
+					))
+
+				if slot_idx % 5 == 2:
+					var bar_pos2 := pt2 + outer2 * (half_w + 0.9 + 1.5)
+					var bar_yaw := atan2(to_road2.x, to_road2.y)
+					var bar_scale := BARRIER_TARGET_H / BARRIER_HEIGHT
+					barrier_xforms.append(Transform3D(
+						Basis(Vector3.UP, bar_yaw) * Basis().scaled(Vector3.ONE * bar_scale),
+						Vector3(bar_pos2.x, 0.0, bar_pos2.y)
+					))
+					var cone_scale := CONE_TARGET_H / CONE_HEIGHT
+					var along := Vector2(-outer2.y, outer2.x)
+					var cone_pos2 := bar_pos2 + along * 1.4
+					cone_xforms.append(Transform3D(
+						Basis().scaled(Vector3.ONE * cone_scale),
+						Vector3(cone_pos2.x, 0.0, cone_pos2.y)
+					))
+
+			slot_idx += 1
+			next_prop_dist += 40.0
+
+		accum_dist += seg_len
+
+	if ResourceLoader.exists(STREETLIGHT_GLB):
+		_add_multimesh_group(STREETLIGHT_GLB, light_xforms, "RoadsideStreetlights")
+	if ResourceLoader.exists(BARRIER_GLB):
+		_add_multimesh_group(BARRIER_GLB, barrier_xforms, "RoadsideBarriers")
+	if ResourceLoader.exists(CONE_GLB):
+		_add_multimesh_group(CONE_GLB, cone_xforms, "RoadsideCones")
+
+	if not tree_trunk_xforms.is_empty():
+		var trunk_mm := MultiMesh.new()
+		trunk_mm.transform_format = MultiMesh.TRANSFORM_3D
+		var trunk_mesh := CylinderMesh.new()
+		trunk_mesh.top_radius = 0.20
+		trunk_mesh.bottom_radius = 0.28
+		trunk_mesh.height = 1.0
+		trunk_mesh.radial_segments = 6
+		var trunk_mat := StandardMaterial3D.new()
+		trunk_mat.albedo_color = Color(0.36, 0.24, 0.14)
+		trunk_mat.roughness = 0.92
+		trunk_mesh.material = trunk_mat
+		trunk_mm.mesh = trunk_mesh
+		trunk_mm.instance_count = tree_trunk_xforms.size()
+		for idx in range(tree_trunk_xforms.size()):
+			trunk_mm.set_instance_transform(idx, tree_trunk_xforms[idx])
+		var trunk_mmi := MultiMeshInstance3D.new()
+		trunk_mmi.name = "RoadsideTreeTrunks"
+		trunk_mmi.multimesh = trunk_mm
+		add_child(trunk_mmi)
+
+	if not tree_canopy_xforms.is_empty():
+		var canopy_mm := MultiMesh.new()
+		canopy_mm.transform_format = MultiMesh.TRANSFORM_3D
+		var canopy_mesh := SphereMesh.new()
+		canopy_mesh.radius = 1.0
+		canopy_mesh.height = 1.7
+		canopy_mesh.radial_segments = 8
+		canopy_mesh.rings = 4
+		var canopy_mat := StandardMaterial3D.new()
+		canopy_mat.albedo_color = Color(0.16, 0.44, 0.18)
+		canopy_mat.roughness = 0.85
+		canopy_mesh.material = canopy_mat
+		canopy_mm.mesh = canopy_mesh
+		canopy_mm.instance_count = tree_canopy_xforms.size()
+		for idx in range(tree_canopy_xforms.size()):
+			canopy_mm.set_instance_transform(idx, tree_canopy_xforms[idx])
+		var canopy_mmi := MultiMeshInstance3D.new()
+		canopy_mmi.name = "RoadsideTreeCanopies"
+		canopy_mmi.multimesh = canopy_mm
+		add_child(canopy_mmi)
+
+
+func _glb_parts(path: String) -> Array:
+	if _glb_cache.has(path):
+		return _glb_cache[path]
+	var parts: Array = []
+	if not ResourceLoader.exists(path):
+		_glb_cache[path] = parts
+		return parts
+	var packed := load(path) as PackedScene
+	if packed == null:
+		_glb_cache[path] = parts
+		return parts
+	var inst := packed.instantiate()
+	if inst is Node3D:
+		_collect_glb_parts_recursive(inst as Node3D, inst, parts)
+	inst.free()
+	_glb_cache[path] = parts
+	return parts
+
+
+func _collect_glb_parts_recursive(root_node: Node3D, cur: Node, out: Array) -> void:
+	if cur is MeshInstance3D:
+		var mi := cur as MeshInstance3D
+		if mi.mesh != null:
+			var rel := Transform3D.IDENTITY
+			var p: Node = mi
+			while p != null and p != root_node:
+				if p is Node3D:
+					rel = (p as Node3D).transform * rel
+				p = p.get_parent()
+			out.append({
+				"mesh": mi.mesh,
+				"xform": rel,
+				"mat": mi.material_override,
+			})
+	for ch in cur.get_children():
+		_collect_glb_parts_recursive(root_node, ch, out)
+
+
+func _add_multimesh_group(path: String, transforms: Array[Transform3D], group_name: String) -> void:
+	if transforms.is_empty():
+		return
+	var parts := _glb_parts(path)
+	if parts.is_empty():
+		return
+	for part_idx in range(parts.size()):
+		var part: Dictionary = parts[part_idx]
+		var mesh_res := part["mesh"] as Mesh
+		if mesh_res == null:
+			continue
+		var part_xform: Transform3D = part["xform"]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh_res
+		mm.instance_count = transforms.size()
+		for i in range(transforms.size()):
+			mm.set_instance_transform(i, transforms[i] * part_xform)
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "%s_%d" % [group_name, part_idx]
+		mmi.multimesh = mm
+		var mat := part["mat"] as Material
+		if mat != null:
+			mmi.material_override = mat
+		add_child(mmi)
+
+
+func _nearest_road_point(p: Vector2) -> Vector2:
+	var best_pt := p
+	var min_dist := INF
+	var n := _road_polyline.size()
+	for i in range(n):
+		var a := _road_polyline[i]
+		var b := _road_polyline[(i + 1) % n]
+		var ab := b - a
+		var len_sq := ab.length_squared()
+		var t := 0.0 if len_sq < 0.0001 else clampf((p - a).dot(ab) / len_sq, 0.0, 1.0)
+		var cand := a + ab * t
+		var d := p.distance_to(cand)
+		if d < min_dist:
+			min_dist = d
+			best_pt = cand
+	return best_pt
 
 
 func _distance_to_road(p: Vector2) -> float:
@@ -835,10 +1463,10 @@ func _spawn_bus(shift_time: String) -> void:
 		return
 	bus_inst.name = "Bus"
 
-	# Place at loop start on the left lane facing travel direction (+X, left curb is -Z)
+	# Place at loop start on the outer left bus lane facing travel direction (+X, left curb is -Z)
 	var fwd := Vector3(1.0, 0.0, 0.0)
 	var left_dir := Vector3.UP.cross(fwd).normalized()
-	var spawn_pos := Vector3(-220.0, 0.0, -200.0) + left_dir * (ROAD_WIDTH * 0.25)
+	var spawn_pos := Vector3(-220.0, 0.0, -200.0) + left_dir * (ROAD_WIDTH * 0.375)
 	bus_inst.position = spawn_pos
 	bus_inst.basis = Basis(left_dir, Vector3.UP, fwd).orthonormalized()
 	add_child(bus_inst)
@@ -891,6 +1519,7 @@ func _process_active_stage(delta: float) -> void:
 
 	if not _is_bus_in_area(area, pos, 7.5):
 		_boarding_timer = 0.0
+		_reset_stage_pax_home(entry)
 		return
 
 	var speed := float(_bus.get("speed_kmh")) if "speed_kmh" in _bus else 0.0
@@ -898,6 +1527,8 @@ func _process_active_stage(delta: float) -> void:
 	var doors := bool(_bus.get("doors_open")) if "doors_open" in _bus else false
 
 	if speed < 1.0 and handbrake and doors:
+		if _boarding_timer == 0.0:
+			_tween_stage_pax_to_bus(entry)
 		_boarding_timer += delta
 		if _boarding_timer >= BOARDING_DURATION:
 			_complete_boarding()
@@ -905,6 +1536,7 @@ func _process_active_stage(delta: float) -> void:
 	else:
 		if speed >= 2.0 or not handbrake or not doors:
 			_boarding_timer = 0.0
+			_reset_stage_pax_home(entry)
 		if _stage_prompt_cooldown <= 0.0:
 			_stage_prompt_cooldown = 3.5
 			if speed >= 1.0:
@@ -916,6 +1548,9 @@ func _process_active_stage(delta: float) -> void:
 
 
 func _complete_boarding() -> void:
+	var cur_entry := _stage_entries[active_stage_index]
+	_hide_stage_pax(cur_entry)
+
 	var onboard := int(_bus.get("passengers_onboard")) if "passengers_onboard" in _bus else 0
 	var max_pax := int(_bus.get("max_passengers")) if "max_passengers" in _bus else 40
 
@@ -938,15 +1573,84 @@ func _complete_boarding() -> void:
 	total_passengers_carried += boarded
 
 	fare_collected.emit(earned, boarded)
+	if _fare_audio != null and _fare_audio.stream != null:
+		_fare_audio.play()
 	status_message.emit("Boarded %d pax (+%d KES) at %s" % [boarded, earned, get_active_stage_name()])
 
 	active_stage_index += 1
 	if active_stage_index >= STAGE_NAMES.size():
 		active_stage_index = 0
 		completed_loops += 1
+		_reset_all_stages_pax()
 
 	_update_stage_visuals()
 	stage_changed.emit(active_stage_index, get_active_stage_name())
+
+
+func _kill_stage_pax_tweens(entry: Dictionary) -> void:
+	var tweens: Array = entry.get("pax_tweens", [])
+	for tw in tweens:
+		if tw is Tween and (tw as Tween).is_valid():
+			(tw as Tween).kill()
+	tweens.clear()
+
+
+func _tween_stage_pax_to_bus(entry: Dictionary) -> void:
+	if str(entry.get("pax_state", "home")) != "home" or _bus == null or not is_instance_valid(_bus):
+		return
+	entry["pax_state"] = "boarding"
+	_kill_stage_pax_tweens(entry)
+	var door_target := _bus.global_transform * Vector3(1.6, 0.0, 2.3)
+	var pax_list: Array = entry.get("pax", [])
+	var tweens: Array = entry.get("pax_tweens", [])
+	for idx in range(pax_list.size()):
+		var fig := pax_list[idx]["node"] as Node3D
+		if fig == null or not is_instance_valid(fig) or not fig.visible:
+			continue
+		var tw := create_tween()
+		tw.tween_interval(float(idx) * 0.14)
+		tw.tween_property(fig, "global_position", door_target, 2.2)
+		tweens.append(tw)
+
+
+func _reset_stage_pax_home(entry: Dictionary) -> void:
+	if str(entry.get("pax_state", "home")) != "boarding":
+		return
+	entry["pax_state"] = "home"
+	_kill_stage_pax_tweens(entry)
+	var pax_list: Array = entry.get("pax", [])
+	var tweens: Array = entry.get("pax_tweens", [])
+	for p_item in pax_list:
+		var fig := p_item["node"] as Node3D
+		var home_pos: Vector3 = p_item["home"]
+		if fig == null or not is_instance_valid(fig):
+			continue
+		var tw := create_tween()
+		tw.tween_property(fig, "global_position", home_pos, 0.6)
+		tweens.append(tw)
+
+
+func _hide_stage_pax(entry: Dictionary) -> void:
+	entry["pax_state"] = "boarded"
+	_kill_stage_pax_tweens(entry)
+	var pax_list: Array = entry.get("pax", [])
+	for p_item in pax_list:
+		var fig := p_item["node"] as Node3D
+		if fig != null and is_instance_valid(fig):
+			fig.visible = false
+
+
+func _reset_all_stages_pax() -> void:
+	for entry in _stage_entries:
+		entry["pax_state"] = "home"
+		_kill_stage_pax_tweens(entry)
+		var pax_list: Array = entry.get("pax", [])
+		for p_item in pax_list:
+			var fig := p_item["node"] as Node3D
+			var home_pos: Vector3 = p_item["home"]
+			if fig != null and is_instance_valid(fig):
+				fig.position = home_pos
+				fig.visible = true
 
 
 func _update_stage_visuals() -> void:
@@ -978,6 +1682,8 @@ func _process_radar_zones(delta: float) -> void:
 				entry["cooldown"] = FINE_COOLDOWN_SEC
 				fines += FINE_AMOUNT
 				fine_issued.emit("NTSA Speeding (>%d km/h)" % speed_limit_kmh, FINE_AMOUNT)
+				if _radar_audio != null and _radar_audio.stream != null:
+					_radar_audio.play()
 				status_message.emit("NTSA FINE: %d KES - Speed Radar (>%d km/h)!" % [FINE_AMOUNT, speed_limit_kmh])
 
 
@@ -993,6 +1699,8 @@ func _process_intersections(delta: float) -> void:
 				entry["cooldown"] = FINE_COOLDOWN_SEC
 				fines += FINE_AMOUNT
 				fine_issued.emit("Red Light Violation", FINE_AMOUNT)
+				if _radar_audio != null and _radar_audio.stream != null:
+					_radar_audio.play()
 				status_message.emit("NTSA FINE: %d KES - Ran Red Light!" % FINE_AMOUNT)
 
 

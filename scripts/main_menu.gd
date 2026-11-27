@@ -25,6 +25,8 @@ const COLOR_PROFIT_NEG := Color(0.96, 0.36, 0.36, 1.0)
 var _selected_shift_time: String = "daylight"
 var _shift_buttons: Dictionary = {}
 var _shift_desc_label: Label
+var _selected_graphics: String = "high"
+var _graphics_buttons: Dictionary = {}
 var _status_label: Label
 var _stat_value_labels: Dictionary = {}
 var _ledger_rows: VBoxContainer
@@ -37,6 +39,7 @@ func _ready() -> void:
 	_build_ui()
 	_refresh_stats_and_ledger()
 	_update_shift_selector_ui()
+	_update_graphics_selector_ui()
 
 
 func _load_initial_shift_time() -> void:
@@ -45,6 +48,8 @@ func _load_initial_shift_time() -> void:
 		var saved_time = save_mgr.get("selected_shift_time")
 		if typeof(saved_time) == TYPE_STRING and _is_valid_shift_time(saved_time):
 			_selected_shift_time = saved_time
+		if save_mgr.has_method("get_graphics_quality"):
+			_selected_graphics = str(save_mgr.call("get_graphics_quality"))
 
 
 func _is_valid_shift_time(value: String) -> bool:
@@ -266,6 +271,31 @@ func _build_dispatch_card() -> PanelContainer:
 	_shift_desc_label.add_theme_color_override("font_color", COLOR_MUTED)
 	vbox.add_child(_shift_desc_label)
 
+	var gfx_title := Label.new()
+	gfx_title.text = "Graphics Quality"
+	gfx_title.add_theme_font_size_override("font_size", 13)
+	gfx_title.add_theme_color_override("font_color", COLOR_MUTED)
+	vbox.add_child(gfx_title)
+
+	var gfx_row := HBoxContainer.new()
+	gfx_row.name = "GraphicsButtons"
+	gfx_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(gfx_row)
+
+	for g_opt in [
+		{"id": "low", "label": "Low (60 FPS)"},
+		{"id": "high", "label": "High (Shadows + Glow)"},
+	]:
+		var gbtn := Button.new()
+		gbtn.name = "Graphics_" + str(g_opt["id"])
+		gbtn.text = str(g_opt["label"])
+		gbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gbtn.custom_minimum_size = Vector2(0, 36)
+		gbtn.focus_mode = Control.FOCUS_NONE
+		gbtn.pressed.connect(_on_graphics_selected.bind(g_opt["id"]))
+		gfx_row.add_child(gbtn)
+		_graphics_buttons[g_opt["id"]] = gbtn
+
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(spacer)
@@ -480,6 +510,28 @@ func _on_shift_time_selected(shift_id: String) -> void:
 	if save_mgr != null:
 		save_mgr.set("selected_shift_time", _selected_shift_time)
 	_update_shift_selector_ui()
+
+
+func _on_graphics_selected(quality_id: String) -> void:
+	_selected_graphics = quality_id
+	var save_mgr := _get_save_manager()
+	if save_mgr != null and save_mgr.has_method("set_graphics_quality"):
+		save_mgr.call("set_graphics_quality", quality_id)
+	_update_graphics_selector_ui()
+
+
+func _update_graphics_selector_ui() -> void:
+	for g_id_raw in _graphics_buttons.keys():
+		var g_id: String = str(g_id_raw)
+		var btn: Button = _graphics_buttons[g_id]
+		if btn == null:
+			continue
+		if g_id == _selected_graphics:
+			_apply_button_styles(btn, Color(0.13, 0.27, 0.20, 1.0), Color(0.16, 0.34, 0.24, 1.0), Color(0.10, 0.22, 0.16, 1.0), COLOR_GOLD)
+			btn.add_theme_color_override("font_color", COLOR_GOLD)
+		else:
+			_apply_button_styles(btn, COLOR_CARD_ALT, Color(0.14, 0.19, 0.25, 1.0), COLOR_CARD, COLOR_BORDER)
+			btn.add_theme_color_override("font_color", COLOR_TEXT)
 
 
 func _update_shift_selector_ui() -> void:

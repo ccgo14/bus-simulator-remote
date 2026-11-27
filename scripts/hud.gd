@@ -128,6 +128,10 @@ var _passengers_label: Label
 var _touch_overlay: Control
 var _pause_overlay: Control
 var _pause_summary_label: Label
+var _master_vol_slider: HSlider
+var _master_vol_val_label: Label
+var _engine_vol_slider: HSlider
+var _engine_vol_val_label: Label
 
 var _connected_route: Node = null
 var _fine_timer: float = 0.0
@@ -409,6 +413,39 @@ func _set_paused(paused: bool) -> void:
 	if paused:
 		_release_all_touch_actions()
 		_refresh_pause_summary()
+		_refresh_audio_sliders()
+
+
+func _refresh_audio_sliders() -> void:
+	var save_mgr := get_node_or_null("/root/SaveManager")
+	if save_mgr == null:
+		return
+	if _master_vol_slider != null and save_mgr.has_method("get_master_volume"):
+		var mv := float(save_mgr.call("get_master_volume"))
+		_master_vol_slider.set_value_no_signal(mv)
+		if _master_vol_val_label != null:
+			_master_vol_val_label.text = "%d%%" % int(round(mv * 100.0))
+	if _engine_vol_slider != null and save_mgr.has_method("get_engine_volume"):
+		var ev := float(save_mgr.call("get_engine_volume"))
+		_engine_vol_slider.set_value_no_signal(ev)
+		if _engine_vol_val_label != null:
+			_engine_vol_val_label.text = "%d%%" % int(round(ev * 100.0))
+
+
+func _on_master_volume_changed(val: float) -> void:
+	if _master_vol_val_label != null:
+		_master_vol_val_label.text = "%d%%" % int(round(val * 100.0))
+	var save_mgr := get_node_or_null("/root/SaveManager")
+	if save_mgr != null and save_mgr.has_method("set_master_volume"):
+		save_mgr.call("set_master_volume", val)
+
+
+func _on_engine_volume_changed(val: float) -> void:
+	if _engine_vol_val_label != null:
+		_engine_vol_val_label.text = "%d%%" % int(round(val * 100.0))
+	var save_mgr := get_node_or_null("/root/SaveManager")
+	if save_mgr != null and save_mgr.has_method("set_engine_volume"):
+		save_mgr.call("set_engine_volume", val)
 
 
 func _refresh_pause_summary() -> void:
@@ -925,6 +962,62 @@ func _build_pause_overlay() -> void:
 	_pause_summary_label.add_theme_font_size_override("font_size", 14)
 	_pause_summary_label.add_theme_color_override("font_color", Color(0.78, 0.86, 0.92))
 	vbox.add_child(_pause_summary_label)
+
+	var vol_panel := PanelContainer.new()
+	vol_panel.add_theme_stylebox_override("panel", _make_box(Color(0.05, 0.07, 0.11, 0.95), Color(0.18, 0.28, 0.40), 8, 1, 12, 10))
+	vbox.add_child(vol_panel)
+
+	var vol_vbox := VBoxContainer.new()
+	vol_vbox.add_theme_constant_override("separation", 8)
+	vol_panel.add_child(vol_vbox)
+
+	var master_row := HBoxContainer.new()
+	master_row.add_theme_constant_override("separation", 10)
+	vol_vbox.add_child(master_row)
+	var master_lbl := Label.new()
+	master_lbl.text = "Master Vol"
+	master_lbl.custom_minimum_size = Vector2(96, 0)
+	master_lbl.add_theme_font_size_override("font_size", 13)
+	master_lbl.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
+	master_row.add_child(master_lbl)
+	_master_vol_slider = HSlider.new()
+	_master_vol_slider.min_value = 0.0
+	_master_vol_slider.max_value = 1.0
+	_master_vol_slider.step = 0.02
+	_master_vol_slider.value = 0.85
+	_master_vol_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_master_vol_slider.value_changed.connect(_on_master_volume_changed)
+	master_row.add_child(_master_vol_slider)
+	_master_vol_val_label = Label.new()
+	_master_vol_val_label.text = "85%"
+	_master_vol_val_label.custom_minimum_size = Vector2(42, 0)
+	_master_vol_val_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_master_vol_val_label.add_theme_font_size_override("font_size", 13)
+	master_row.add_child(_master_vol_val_label)
+
+	var engine_row := HBoxContainer.new()
+	engine_row.add_theme_constant_override("separation", 10)
+	vol_vbox.add_child(engine_row)
+	var engine_lbl := Label.new()
+	engine_lbl.text = "Engine Vol"
+	engine_lbl.custom_minimum_size = Vector2(96, 0)
+	engine_lbl.add_theme_font_size_override("font_size", 13)
+	engine_lbl.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
+	engine_row.add_child(engine_lbl)
+	_engine_vol_slider = HSlider.new()
+	_engine_vol_slider.min_value = 0.0
+	_engine_vol_slider.max_value = 1.0
+	_engine_vol_slider.step = 0.02
+	_engine_vol_slider.value = 0.80
+	_engine_vol_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_engine_vol_slider.value_changed.connect(_on_engine_volume_changed)
+	engine_row.add_child(_engine_vol_slider)
+	_engine_vol_val_label = Label.new()
+	_engine_vol_val_label.text = "80%"
+	_engine_vol_val_label.custom_minimum_size = Vector2(42, 0)
+	_engine_vol_val_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_engine_vol_val_label.add_theme_font_size_override("font_size", 13)
+	engine_row.add_child(_engine_vol_val_label)
 
 	var resume_btn := Button.new()
 	resume_btn.text = "Resume Shift"

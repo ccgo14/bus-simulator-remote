@@ -18,16 +18,21 @@ func _default_data() -> Dictionary:
 		"total_passengers_carried": 0,
 		"completed_loops": 0,
 		"shifts": [],
+		"graphics_quality": "high",
+		"master_volume": 0.85,
+		"engine_volume": 0.80,
 	}
 
 
 func load_ledger() -> void:
 	data = _default_data()
 	if not FileAccess.file_exists(save_path):
+		apply_audio_settings()
 		return
 
 	var file := FileAccess.open(save_path, FileAccess.READ)
 	if file == null:
+		apply_audio_settings()
 		return
 
 	var text := file.get_as_text()
@@ -35,8 +40,10 @@ func load_ledger() -> void:
 
 	var json := JSON.new()
 	if json.parse(text) != OK:
+		apply_audio_settings()
 		return
 	if not (json.data is Dictionary):
+		apply_audio_settings()
 		return
 
 	var parsed: Dictionary = json.data
@@ -44,6 +51,11 @@ func load_ledger() -> void:
 	data["best_shift_kes"] = int(parsed.get("best_shift_kes", 0))
 	data["total_passengers_carried"] = int(parsed.get("total_passengers_carried", 0))
 	data["completed_loops"] = int(parsed.get("completed_loops", 0))
+
+	var gq := str(parsed.get("graphics_quality", "high")).to_lower()
+	data["graphics_quality"] = gq if (gq == "low" or gq == "high") else "high"
+	data["master_volume"] = clampf(float(parsed.get("master_volume", 0.85)), 0.0, 1.0)
+	data["engine_volume"] = clampf(float(parsed.get("engine_volume", 0.80)), 0.0, 1.0)
 
 	var loaded_shifts: Array = []
 	var raw_shifts: Variant = parsed.get("shifts", [])
@@ -54,6 +66,7 @@ func load_ledger() -> void:
 				if loaded_shifts.size() >= 10:
 					break
 	data["shifts"] = loaded_shifts
+	apply_audio_settings()
 
 
 func _sanitize_shift(entry: Dictionary) -> Dictionary:
@@ -136,3 +149,51 @@ func get_recent_shifts() -> Array:
 func reset_ledger() -> void:
 	data = _default_data()
 	save_ledger()
+	apply_audio_settings()
+
+
+func get_graphics_quality() -> String:
+	var gq := str(data.get("graphics_quality", "high")).to_lower()
+	return gq if (gq == "low" or gq == "high") else "high"
+
+
+func set_graphics_quality(quality: String) -> void:
+	var q := quality.to_lower()
+	if q != "low" and q != "high":
+		q = "high"
+	data["graphics_quality"] = q
+	save_ledger()
+
+
+func get_master_volume() -> float:
+	return clampf(float(data.get("master_volume", 0.85)), 0.0, 1.0)
+
+
+func set_master_volume(vol: float) -> void:
+	data["master_volume"] = clampf(vol, 0.0, 1.0)
+	apply_audio_settings()
+	save_ledger()
+
+
+func get_engine_volume() -> float:
+	return clampf(float(data.get("engine_volume", 0.80)), 0.0, 1.0)
+
+
+func set_engine_volume(vol: float) -> void:
+	data["engine_volume"] = clampf(vol, 0.0, 1.0)
+	apply_audio_settings()
+	save_ledger()
+
+
+func apply_audio_settings() -> void:
+	var master_idx := AudioServer.get_bus_index("Master")
+	if master_idx >= 0:
+		var mv := get_master_volume()
+		AudioServer.set_bus_mute(master_idx, mv <= 0.001)
+		AudioServer.set_bus_volume_db(master_idx, linear_to_db(maxf(mv, 0.0001)))
+
+	var engine_idx := AudioServer.get_bus_index("Engine")
+	if engine_idx >= 0:
+		var ev := get_engine_volume()
+		AudioServer.set_bus_mute(engine_idx, ev <= 0.001)
+		AudioServer.set_bus_volume_db(engine_idx, linear_to_db(maxf(ev, 0.0001)))
