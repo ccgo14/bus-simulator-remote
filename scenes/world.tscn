@@ -1,0 +1,10 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/route_manager.gd" id="1_route"]
+[ext_resource type="Script" path="res://scripts/traffic_manager.gd" id="2_traffic"]
+
+[node name="World" type="Node3D" groups=["route_manager"]]
+script = ExtResource("1_route")
+
+[node name="TrafficManager" type="Node3D" parent="." groups=["traffic_manager"]]
+script = ExtResource("2_traffic")

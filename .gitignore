@@ -1,0 +1,8 @@
+# Godot 4 engine cache & local import artifacts
+.godot/
+
+# Portable Godot binaries and export templates (>1.2 GB)
+.tools/
+
+# Exported standalone release binaries (bus_sim.exe > 100 MB GitHub limit)
+builds/

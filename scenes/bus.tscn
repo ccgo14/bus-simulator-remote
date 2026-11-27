@@ -1,0 +1,424 @@
+[gd_scene load_steps=34 format=3]
+
+[ext_resource type="Script" path="res://scripts/bus_controller.gd" id="1_bus"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_chassis"]
+size = Vector3(2.34, 2.5, 9.6)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_wheel"]
+top_radius = 0.5
+bottom_radius = 0.5
+height = 0.32
+radial_segments = 16
+
+[sub_resource type="StandardMaterial3D" id="Mat_tire"]
+albedo_color = Color(0.1, 0.1, 0.11, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="Mat_white"]
+albedo_color = Color(0.95, 0.95, 0.96, 1)
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="Mat_dark"]
+albedo_color = Color(0.11, 0.12, 0.14, 1)
+roughness = 0.7
+
+[sub_resource type="StandardMaterial3D" id="Mat_black"]
+albedo_color = Color(0.07, 0.07, 0.08, 1)
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="Mat_red"]
+albedo_color = Color(0.8, 0.09, 0.12, 1)
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="Mat_green"]
+albedo_color = Color(0.05, 0.46, 0.18, 1)
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="Mat_yellow"]
+albedo_color = Color(0.96, 0.76, 0.06, 1)
+roughness = 0.4
+
+[sub_resource type="StandardMaterial3D" id="Mat_glass"]
+transparency = 1
+albedo_color = Color(0.08, 0.14, 0.2, 0.84)
+metallic = 0.3
+roughness = 0.12
+
+[sub_resource type="StandardMaterial3D" id="Mat_door"]
+albedo_color = Color(0.88, 0.9, 0.93, 1)
+roughness = 0.4
+
+[sub_resource type="StandardMaterial3D" id="Mat_headlight"]
+albedo_color = Color(0.95, 0.95, 0.85, 1)
+emission = Color(1, 0.96, 0.82, 1)
+emission_energy_multiplier = 0.0
+
+[sub_resource type="StandardMaterial3D" id="Mat_taillight"]
+albedo_color = Color(0.75, 0.08, 0.08, 1)
+emission = Color(1, 0.12, 0.08, 1)
+emission_energy_multiplier = 0.0
+
+[sub_resource type="BoxMesh" id="BoxMesh_chassis_skirt"]
+size = Vector3(2.3, 0.42, 9.55)
+
+[sub_resource type="BoxMesh" id="BoxMesh_lower_body"]
+size = Vector3(2.36, 1.24, 9.6)
+
+[sub_resource type="BoxMesh" id="BoxMesh_roof"]
+size = Vector3(2.36, 0.26, 9.6)
+
+[sub_resource type="BoxMesh" id="BoxMesh_pillar_corner"]
+size = Vector3(0.22, 1.0, 0.22)
+
+[sub_resource type="BoxMesh" id="BoxMesh_pillar_side"]
+size = Vector3(0.14, 0.95, 0.22)
+
+[sub_resource type="BoxMesh" id="BoxMesh_stripe_side"]
+size = Vector3(0.04, 0.1, 9.62)
+
+[sub_resource type="BoxMesh" id="BoxMesh_stripe_end"]
+size = Vector3(2.38, 0.1, 0.04)
+
+[sub_resource type="BoxMesh" id="BoxMesh_bumper"]
+size = Vector3(2.42, 0.3, 0.24)
+
+[sub_resource type="BoxMesh" id="BoxMesh_windshield"]
+size = Vector3(2.1, 0.92, 0.06)
+
+[sub_resource type="BoxMesh" id="BoxMesh_side_glass"]
+size = Vector3(0.06, 0.86, 8.9)
+
+[sub_resource type="BoxMesh" id="BoxMesh_door_panel"]
+size = Vector3(0.08, 2.02, 1.04)
+
+[sub_resource type="BoxMesh" id="BoxMesh_door_glass"]
+size = Vector3(0.1, 0.85, 0.78)
+
+[sub_resource type="BoxMesh" id="BoxMesh_dest_housing"]
+size = Vector3(1.92, 0.28, 0.12)
+
+[sub_resource type="BoxMesh" id="BoxMesh_headlight"]
+size = Vector3(0.32, 0.18, 0.08)
+
+[sub_resource type="BoxMesh" id="BoxMesh_taillight"]
+size = Vector3(0.3, 0.2, 0.08)
+
+[sub_resource type="AudioStreamGenerator" id="AudioStreamGenerator_bus"]
+mix_rate = 22050.0
+buffer_length = 0.1
+
+[node name="Bus" type="VehicleBody3D" groups=["player_bus"]]
+mass = 12000.0
+center_of_mass_mode = 1
+center_of_mass = Vector3(0, -0.4, 0)
+script = ExtResource("1_bus")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.85, 0)
+shape = SubResource("BoxShape3D_chassis")
+
+[node name="WheelFrontLeft" type="VehicleWheel3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.06, 0.72, 3.1)
+use_as_steering = true
+wheel_radius = 0.5
+wheel_rest_length = 0.22
+wheel_friction_slip = 2.5
+suspension_travel = 0.25
+suspension_stiffness = 140.0
+suspension_max_force = 150000.0
+damping_compression = 0.85
+damping_relaxation = 0.88
+
+[node name="WheelMesh" type="MeshInstance3D" parent="WheelFrontLeft"]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)
+mesh = SubResource("CylinderMesh_wheel")
+surface_material_override/0 = SubResource("Mat_tire")
+
+[node name="WheelFrontRight" type="VehicleWheel3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.06, 0.72, 3.1)
+use_as_steering = true
+wheel_radius = 0.5
+wheel_rest_length = 0.22
+wheel_friction_slip = 2.5
+suspension_travel = 0.25
+suspension_stiffness = 140.0
+suspension_max_force = 150000.0
+damping_compression = 0.85
+damping_relaxation = 0.88
+
+[node name="WheelMesh" type="MeshInstance3D" parent="WheelFrontRight"]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)
+mesh = SubResource("CylinderMesh_wheel")
+surface_material_override/0 = SubResource("Mat_tire")
+
+[node name="WheelRearLeft" type="VehicleWheel3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.06, 0.72, -2.9)
+use_as_traction = true
+wheel_radius = 0.5
+wheel_rest_length = 0.22
+wheel_friction_slip = 2.5
+suspension_travel = 0.25
+suspension_stiffness = 140.0
+suspension_max_force = 150000.0
+damping_compression = 0.85
+damping_relaxation = 0.88
+
+[node name="WheelMesh" type="MeshInstance3D" parent="WheelRearLeft"]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)
+mesh = SubResource("CylinderMesh_wheel")
+surface_material_override/0 = SubResource("Mat_tire")
+
+[node name="WheelRearRight" type="VehicleWheel3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.06, 0.72, -2.9)
+use_as_traction = true
+wheel_radius = 0.5
+wheel_rest_length = 0.22
+wheel_friction_slip = 2.5
+suspension_travel = 0.25
+suspension_stiffness = 140.0
+suspension_max_force = 150000.0
+damping_compression = 0.85
+damping_relaxation = 0.88
+
+[node name="WheelMesh" type="MeshInstance3D" parent="WheelRearRight"]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)
+mesh = SubResource("CylinderMesh_wheel")
+surface_material_override/0 = SubResource("Mat_tire")
+
+[node name="Body" type="Node3D" parent="."]
+
+[node name="ChassisSkirt" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, 0)
+mesh = SubResource("BoxMesh_chassis_skirt")
+surface_material_override/0 = SubResource("Mat_dark")
+
+[node name="LowerBodyWhite" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.48, 0)
+mesh = SubResource("BoxMesh_lower_body")
+surface_material_override/0 = SubResource("Mat_white")
+
+[node name="RoofWhite" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.06, 0)
+mesh = SubResource("BoxMesh_roof")
+surface_material_override/0 = SubResource("Mat_white")
+
+[node name="PillarFL" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.07, 2.52, 4.69)
+mesh = SubResource("BoxMesh_pillar_corner")
+surface_material_override/0 = SubResource("Mat_white")
+
+[node name="PillarFR" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.07, 2.52, 4.69)
+mesh = SubResource("BoxMesh_pillar_corner")
+surface_material_override/0 = SubResource("Mat_white")
+
+[node name="PillarRL" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.07, 2.52, -4.69)
+mesh = SubResource("BoxMesh_pillar_corner")
+surface_material_override/0 = SubResource("Mat_white")
+
+[node name="PillarRR" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.07, 2.52, -4.69)
+mesh = SubResource("BoxMesh_pillar_corner")
+surface_material_override/0 = SubResource("Mat_white")
+
+[node name="PillarSideL1" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.11, 2.52, 1.4)
+mesh = SubResource("BoxMesh_pillar_side")
+surface_material_override/0 = SubResource("Mat_white")
+
+[node name="PillarSideL2" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.11, 2.52, -2.8)
+mesh = SubResource("BoxMesh_pillar_side")
+surface_material_override/0 = SubResource("Mat_white")
+
+[node name="PillarSideR1" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.11, 2.52, 1.4)
+mesh = SubResource("BoxMesh_pillar_side")
+surface_material_override/0 = SubResource("Mat_white")
+
+[node name="PillarSideR2" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.11, 2.52, -2.8)
+mesh = SubResource("BoxMesh_pillar_side")
+surface_material_override/0 = SubResource("Mat_white")
+
+[node name="StripeLeftBlack" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.18, 1.54, 0)
+mesh = SubResource("BoxMesh_stripe_side")
+surface_material_override/0 = SubResource("Mat_black")
+
+[node name="StripeLeftRed" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.18, 1.42, 0)
+mesh = SubResource("BoxMesh_stripe_side")
+surface_material_override/0 = SubResource("Mat_red")
+
+[node name="StripeLeftGreen" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.18, 1.3, 0)
+mesh = SubResource("BoxMesh_stripe_side")
+surface_material_override/0 = SubResource("Mat_green")
+
+[node name="StripeRightBlack" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.18, 1.54, 0)
+mesh = SubResource("BoxMesh_stripe_side")
+surface_material_override/0 = SubResource("Mat_black")
+
+[node name="StripeRightRed" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.18, 1.42, 0)
+mesh = SubResource("BoxMesh_stripe_side")
+surface_material_override/0 = SubResource("Mat_red")
+
+[node name="StripeRightGreen" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.18, 1.3, 0)
+mesh = SubResource("BoxMesh_stripe_side")
+surface_material_override/0 = SubResource("Mat_green")
+
+[node name="StripeFrontBlack" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.54, 4.8)
+mesh = SubResource("BoxMesh_stripe_end")
+surface_material_override/0 = SubResource("Mat_black")
+
+[node name="StripeFrontRed" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.42, 4.8)
+mesh = SubResource("BoxMesh_stripe_end")
+surface_material_override/0 = SubResource("Mat_red")
+
+[node name="StripeFrontGreen" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.3, 4.8)
+mesh = SubResource("BoxMesh_stripe_end")
+surface_material_override/0 = SubResource("Mat_green")
+
+[node name="StripeRearBlack" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.54, -4.8)
+mesh = SubResource("BoxMesh_stripe_end")
+surface_material_override/0 = SubResource("Mat_black")
+
+[node name="StripeRearRed" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.42, -4.8)
+mesh = SubResource("BoxMesh_stripe_end")
+surface_material_override/0 = SubResource("Mat_red")
+
+[node name="StripeRearGreen" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.3, -4.8)
+mesh = SubResource("BoxMesh_stripe_end")
+surface_material_override/0 = SubResource("Mat_green")
+
+[node name="FrontBumper" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.66, 4.84)
+mesh = SubResource("BoxMesh_bumper")
+surface_material_override/0 = SubResource("Mat_yellow")
+
+[node name="RearBumper" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.66, -4.84)
+mesh = SubResource("BoxMesh_bumper")
+surface_material_override/0 = SubResource("Mat_yellow")
+
+[node name="Windshield" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.5, 4.78)
+mesh = SubResource("BoxMesh_windshield")
+surface_material_override/0 = SubResource("Mat_glass")
+
+[node name="RearWindow" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.5, -4.78)
+mesh = SubResource("BoxMesh_windshield")
+surface_material_override/0 = SubResource("Mat_glass")
+
+[node name="LeftSideWindows" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.14, 2.5, 0)
+mesh = SubResource("BoxMesh_side_glass")
+surface_material_override/0 = SubResource("Mat_glass")
+
+[node name="RightSideWindows" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.14, 2.5, 0)
+mesh = SubResource("BoxMesh_side_glass")
+surface_material_override/0 = SubResource("Mat_glass")
+
+[node name="Doors" type="Node3D" parent="Body"]
+
+[node name="FrontDoor" type="MeshInstance3D" parent="Body/Doors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.21, 1.88, 2.85)
+mesh = SubResource("BoxMesh_door_panel")
+surface_material_override/0 = SubResource("Mat_door")
+
+[node name="FrontDoorGlass" type="MeshInstance3D" parent="Body/Doors/FrontDoor"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.45, 0)
+mesh = SubResource("BoxMesh_door_glass")
+surface_material_override/0 = SubResource("Mat_glass")
+
+[node name="RearDoor" type="MeshInstance3D" parent="Body/Doors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.21, 1.88, -1.25)
+mesh = SubResource("BoxMesh_door_panel")
+surface_material_override/0 = SubResource("Mat_door")
+
+[node name="RearDoorGlass" type="MeshInstance3D" parent="Body/Doors/RearDoor"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.45, 0)
+mesh = SubResource("BoxMesh_door_glass")
+surface_material_override/0 = SubResource("Mat_glass")
+
+[node name="DestBoardHousing" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.04, 4.82)
+mesh = SubResource("BoxMesh_dest_housing")
+surface_material_override/0 = SubResource("Mat_dark")
+
+[node name="DestinationLabel" type="Label3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.04, 4.89)
+shaded = false
+modulate = Color(1, 0.84, 0.22, 1)
+text = "ROUTE 33: CBD - MOMBASA RD - SYOKIMAU"
+font_size = 24
+outline_size = 4
+pixel_size = 0.0032
+
+[node name="HeadlightLensLeft" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.82, 1.05, 4.81)
+mesh = SubResource("BoxMesh_headlight")
+surface_material_override/0 = SubResource("Mat_headlight")
+
+[node name="HeadlightLensRight" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.82, 1.05, 4.81)
+mesh = SubResource("BoxMesh_headlight")
+surface_material_override/0 = SubResource("Mat_headlight")
+
+[node name="TaillightLeft" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.84, 1.05, -4.81)
+mesh = SubResource("BoxMesh_taillight")
+surface_material_override/0 = SubResource("Mat_taillight")
+
+[node name="TaillightRight" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.84, 1.05, -4.81)
+mesh = SubResource("BoxMesh_taillight")
+surface_material_override/0 = SubResource("Mat_taillight")
+
+[node name="Lights" type="Node3D" parent="."]
+
+[node name="HeadlightLeft" type="SpotLight3D" parent="Lights"]
+transform = Transform3D(-1, 0, 0, 0, 0.996195, 0.0871557, 0, 0.0871557, -0.996195, 0.82, 1.05, 4.88)
+visible = false
+light_color = Color(1, 0.96, 0.82, 1)
+light_energy = 4.5
+shadow_enabled = false
+spot_range = 45.0
+spot_angle = 42.0
+
+[node name="HeadlightRight" type="SpotLight3D" parent="Lights"]
+transform = Transform3D(-1, 0, 0, 0, 0.996195, 0.0871557, 0, 0.0871557, -0.996195, -0.82, 1.05, 4.88)
+visible = false
+light_color = Color(1, 0.96, 0.82, 1)
+light_energy = 4.5
+shadow_enabled = false
+spot_range = 45.0
+spot_angle = 42.0
+
+[node name="ChaseCamera" type="Camera3D" parent="."]
+transform = Transform3D(-1, 0, 0, 0, 0.951057, 0.309017, 0, 0.309017, -0.951057, 0, 4.5, -10.8)
+current = true
+far = 600.0
+
+[node name="CockpitCamera" type="Camera3D" parent="."]
+transform = Transform3D(-1, 0, 0, 0, 0.9992, 0.0399893, 0, 0.0399893, -0.9992, -0.68, 2.28, 3.7)
+fov = 75.0
+far = 600.0
+
+[node name="BusAudio" type="AudioStreamPlayer" parent="."]
+stream = SubResource("AudioStreamGenerator_bus")
+volume_db = -6.0
