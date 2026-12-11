@@ -5,14 +5,16 @@ signal fare_collected(amount: int, passengers: int)
 signal stage_changed(index: int, stage_name: String)
 signal status_message(text: String)
 
+const MombasaLandmarksScript := preload("res://scripts/mombasa_landmarks.gd")
+const PassengerSystemScript := preload("res://scripts/passenger_system.gd")
+
 const ROAD_WIDTH := 20.0
 const FINE_AMOUNT := 500
 const FINE_COOLDOWN_SEC := 8.0
-const BOARDING_DURATION := 3.0
-const FUEL_REFILL_RATE := 14.0
+const FUEL_REFILL_RATE := 10.0
 const FUEL_COST_PER_PERCENT := 15.0
 
-# Verified via tests/measure_assets.gd against res://assets/kenney/city_commercial & city_roads
+# Verified via measure_assets against res://assets/kenney/city_commercial & city_roads
 const COMMERCIAL_BUILDINGS: Array[Dictionary] = [
 	{"path": "res://assets/kenney/city_commercial/building-a.glb", "size": Vector3(0.8836, 1.2930, 0.9400), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
 	{"path": "res://assets/kenney/city_commercial/building-b.glb", "size": Vector3(0.9700, 1.2930, 0.9400), "min_y": 0.0, "center": Vector2(0.0, 0.0), "cbd": false},
@@ -52,6 +54,14 @@ const SKY_HDRI_PATH := "res://assets/textures/sky/nairobi_sky.hdr"
 const AUDIO_FARE_CHIME := "res://assets/audio/fare_chime.wav"
 const AUDIO_RADAR_FINE := "res://assets/audio/radar_fine.wav"
 
+const STAGE_DEFS: Array[Dictionary] = [
+	{"pos": Vector3(-140.0, 0.0, -200.0), "fwd": Vector3(1.0, 0.0, 0.0)},  # 1: Kencom / Railways Terminal
+	{"pos": Vector3(280.0, 0.0, -10.0),   "fwd": Vector3(0.0, 0.0, 1.0)},  # 2: Nyayo Stadium Stage
+	{"pos": Vector3(20.0, 0.0, 220.0),    "fwd": Vector3(-1.0, 0.0, 0.0)}, # 3: Bellevue / South C
+	{"pos": Vector3(-340.0, 0.0, 90.0),   "fwd": Vector3(0.0, 0.0, -1.0)}, # 4: Cabanas Stage
+	{"pos": Vector3(-340.0, 0.0, -110.0), "fwd": Vector3(0.0, 0.0, -1.0)}, # 5: Syokimau Terminus
+]
+
 var speed_limit_kmh: int = 50
 var gross_fares: int = 0
 var fines: int = 0
@@ -59,6 +69,12 @@ var fuel_spent: int = 0
 var total_passengers_carried: int = 0
 var completed_loops: int = 0
 var active_stage_index: int = 0
+
+# Extended state fields
+var menu_mode: bool = false
+var in_stage_zone: bool = false
+var in_fuel_bay: bool = false
+var comfort_rating: float = 100.0
 
 var STAGE_NAMES: Array[String] = [
 	"Kencom / Railways Terminal",
@@ -78,10 +94,20 @@ var _intersection_entries: Array[Dictionary] = []
 var _traffic_lights: Array = []
 var _fuel_bay_area: Area3D = null
 
-var _boarding_timer := 0.0
+var _world_env: WorldEnvironment = null
+var _sun_light: DirectionalLight3D = null
+var _pano_sky_mat: PanoramaSkyMaterial = null
+var _proc_sky_mat: ProceduralSkyMaterial = null
+var _landmarks: Node3D = null
+var _passenger_system: Node3D = null
+var _menu_camera: Camera3D = null
+var _menu_orbit_angle: float = 0.58
+
+var _world_time: float = 0.0
 var _stage_prompt_cooldown := 0.0
 var _fuel_cost_accum := 0.0
 var _fuel_prompt_cooldown := 0.0
+var _comfort_warn_cooldown := 0.0
 var _rng := RandomNumberGenerator.new()
 var _glb_cache: Dictionary = {}
 var _fare_audio: AudioStreamPlayer = null
@@ -139,31 +165,70 @@ class TrafficLightNode extends Node3D:
 
 
 func _ready() -> void:
-	add_to_group("route_manager")
+	if menu_mode:
+		if is_in_group("route_manager"):
+			remove_from_group("route_manager")
+	elif not is_in_group("route_manager"):
+		add_to_group("route_manager")
 	_rng.randomize()
 
 	var shift_time := _read_shift_time()
-	_setup_environment(shift_time)
+	var high_gfx := _is_high_gfx()
+	_setup_environment(shift_time, high_gfx)
 	_build_road_polyline()
 	_build_ground_and_road()
 	_build_stages()
 	_build_radar_zones()
 	_build_intersections()
 	_build_fuel_bay()
+
+	_landmarks = MombasaLandmarksScript.new()
+	_landmarks.name = "MombasaLandmarks"
+	add_child(_landmarks)
+	_landmarks.build_corridor(_road_polyline, ROAD_WIDTH, high_gfx)
+
 	_build_nairobi_buildings()
 	_build_roadside_props()
 	_setup_route_audio()
 
 	_spawn_bus(shift_time)
-	_spawn_hud()
+
+	_passenger_system = PassengerSystemScript.new()
+	_passenger_system.name = "PassengerSystem"
+	add_child(_passenger_system)
+	_passenger_system.initialize_stages(STAGE_DEFS, ROAD_WIDTH)
+	_passenger_system.passenger_boarded.connect(_on_passenger_boarded)
+	_passenger_system.passenger_alighted.connect(_on_passenger_alighted)
+	_passenger_system.stage_exchange_completed.connect(_on_stage_exchange_completed)
+
+	if menu_mode:
+		_passenger_system.setup_menu_showroom(_bus)
+		_setup_menu_camera()
+	else:
+		_passenger_system.reset_for_new_shift(_bus)
+		_spawn_hud()
 
 	var traffic_mgr := get_node_or_null("TrafficManager")
-	if traffic_mgr != null and traffic_mgr.has_method("initialize_traffic"):
-		traffic_mgr.initialize_traffic(_road_polyline, ROAD_WIDTH)
+	if traffic_mgr != null:
+		if menu_mode and traffic_mgr.is_in_group("traffic_manager"):
+			traffic_mgr.remove_from_group("traffic_manager")
+		if traffic_mgr.has_method("initialize_traffic"):
+			traffic_mgr.initialize_traffic(_road_polyline, ROAD_WIDTH)
 
+	set_shift_time(shift_time)
 	_update_stage_visuals()
-	stage_changed.emit(active_stage_index, get_active_stage_name())
-	status_message.emit("Shift started (%s). Head to %s" % [shift_time.capitalize(), get_active_stage_name()])
+	if not menu_mode:
+		stage_changed.emit(active_stage_index, get_active_stage_name())
+		status_message.emit("Shift started (%s). Head to %s" % [shift_time.capitalize(), get_active_stage_name()])
+
+
+func _is_high_gfx() -> bool:
+	var is_mobile := OS.has_feature("android") or OS.has_feature("ios")
+	var gfx_quality := "high"
+	var save_mgr := get_node_or_null("/root/SaveManager")
+	if save_mgr != null and save_mgr.has_method("get_graphics_quality"):
+		gfx_quality = str(save_mgr.call("get_graphics_quality"))
+	return (not is_mobile) and (gfx_quality != "low")
 
 
 func _setup_route_audio() -> void:
@@ -191,42 +256,31 @@ func _read_shift_time() -> String:
 	return "daylight"
 
 
-func _setup_environment(shift_time: String) -> void:
-	var sun := DirectionalLight3D.new()
-	sun.name = "SunLight"
-	var is_mobile := OS.has_feature("android") or OS.has_feature("ios")
-	var gfx_quality := "high"
-	var save_mgr := get_node_or_null("/root/SaveManager")
-	if save_mgr != null and save_mgr.has_method("get_graphics_quality"):
-		gfx_quality = str(save_mgr.call("get_graphics_quality"))
-	var high_gfx := (not is_mobile) and (gfx_quality != "low")
-
+func _setup_environment(shift_time: String, high_gfx: bool) -> void:
+	_sun_light = DirectionalLight3D.new()
+	_sun_light.name = "SunLight"
 	if high_gfx:
-		sun.shadow_enabled = true
-		sun.directional_shadow_max_distance = 75.0
-		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-		sun.shadow_bias = 0.05
+		_sun_light.shadow_enabled = true
+		_sun_light.directional_shadow_max_distance = 75.0
+		_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		_sun_light.shadow_bias = 0.05
 	else:
-		sun.shadow_enabled = false
+		_sun_light.shadow_enabled = false
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	var has_hdri := ResourceLoader.exists(SKY_HDRI_PATH)
-	var pano_mat: PanoramaSkyMaterial = null
-	var proc_mat: ProceduralSkyMaterial = null
-	if has_hdri:
-		pano_mat = PanoramaSkyMaterial.new()
-		pano_mat.panorama = load(SKY_HDRI_PATH)
-		sky.sky_material = pano_mat
+	if ResourceLoader.exists(SKY_HDRI_PATH):
+		_pano_sky_mat = PanoramaSkyMaterial.new()
+		_pano_sky_mat.panorama = load(SKY_HDRI_PATH)
+		sky.sky_material = _pano_sky_mat
 	else:
-		proc_mat = ProceduralSkyMaterial.new()
-		sky.sky_material = proc_mat
+		_proc_sky_mat = ProceduralSkyMaterial.new()
+		sky.sky_material = _proc_sky_mat
 	env.sky = sky
 
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_depth_begin = 85.0
@@ -238,99 +292,104 @@ func _setup_environment(shift_time: String) -> void:
 	env.glow_bloom = 0.06
 	env.glow_hdr_threshold = 1.0
 
+	_world_env = WorldEnvironment.new()
+	_world_env.name = "WorldEnvironment"
+	_world_env.environment = env
+	add_child(_world_env)
+	add_child(_sun_light)
+
+	set_shift_time(shift_time)
+
+
+func set_shift_time(shift_time: String) -> void:
+	if _world_env == null or _world_env.environment == null or _sun_light == null:
+		return
+	var env := _world_env.environment
 	match shift_time:
 		"sunset":
-			if pano_mat != null:
-				pano_mat.energy_multiplier = 0.65
-			elif proc_mat != null:
-				proc_mat.sky_top_color = Color(0.24, 0.22, 0.44)
-				proc_mat.sky_horizon_color = Color(0.95, 0.52, 0.24)
-				proc_mat.sky_curve = 0.12
-				proc_mat.sky_energy_multiplier = 1.15
-				proc_mat.ground_bottom_color = Color(0.18, 0.14, 0.12)
-				proc_mat.ground_horizon_color = Color(0.76, 0.40, 0.20)
-				proc_mat.sun_angle_max = 35.0
+			if _pano_sky_mat != null:
+				_pano_sky_mat.energy_multiplier = 0.65
+			elif _proc_sky_mat != null:
+				_proc_sky_mat.sky_top_color = Color(0.24, 0.22, 0.44)
+				_proc_sky_mat.sky_horizon_color = Color(0.95, 0.52, 0.24)
+				_proc_sky_mat.sky_curve = 0.12
+				_proc_sky_mat.sky_energy_multiplier = 1.15
+				_proc_sky_mat.ground_bottom_color = Color(0.18, 0.14, 0.12)
+				_proc_sky_mat.ground_horizon_color = Color(0.76, 0.40, 0.20)
+				_proc_sky_mat.sun_angle_max = 35.0
 			env.background_energy_multiplier = 0.48
 			env.ambient_light_sky_contribution = 0.55
 			env.ambient_light_color = Color(0.95, 0.58, 0.34)
 			env.ambient_light_energy = 0.72
 			env.tonemap_exposure = 1.0
 			env.tonemap_white = 5.0
-			sun.light_color = Color(1.0, 0.66, 0.40)
-			sun.light_energy = 1.15
-			sun.rotation_degrees = Vector3(-16.0, -35.0, 0.0)
+			_sun_light.light_color = Color(1.0, 0.66, 0.40)
+			_sun_light.light_energy = 1.15
+			_sun_light.rotation_degrees = Vector3(-16.0, -35.0, 0.0)
 			env.fog_light_color = Color(0.92, 0.56, 0.30)
 		"night":
-			if pano_mat != null:
-				pano_mat.energy_multiplier = 0.12
-			elif proc_mat != null:
-				proc_mat.sky_top_color = Color(0.015, 0.03, 0.08)
-				proc_mat.sky_horizon_color = Color(0.05, 0.08, 0.16)
-				proc_mat.sky_curve = 0.20
-				proc_mat.sky_energy_multiplier = 0.45
-				proc_mat.ground_bottom_color = Color(0.015, 0.015, 0.03)
-				proc_mat.ground_horizon_color = Color(0.04, 0.06, 0.11)
-				proc_mat.sun_angle_max = 18.0
+			if _pano_sky_mat != null:
+				_pano_sky_mat.energy_multiplier = 0.12
+			elif _proc_sky_mat != null:
+				_proc_sky_mat.sky_top_color = Color(0.015, 0.03, 0.08)
+				_proc_sky_mat.sky_horizon_color = Color(0.05, 0.08, 0.16)
+				_proc_sky_mat.sky_curve = 0.20
+				_proc_sky_mat.sky_energy_multiplier = 0.45
+				_proc_sky_mat.ground_bottom_color = Color(0.015, 0.015, 0.03)
+				_proc_sky_mat.ground_horizon_color = Color(0.04, 0.06, 0.11)
+				_proc_sky_mat.sun_angle_max = 18.0
 			env.background_energy_multiplier = 0.08
 			env.ambient_light_sky_contribution = 0.25
 			env.ambient_light_color = Color(0.18, 0.26, 0.45)
 			env.ambient_light_energy = 0.38
 			env.tonemap_exposure = 0.9
 			env.tonemap_white = 4.0
-			sun.light_color = Color(0.55, 0.68, 0.95)
-			sun.light_energy = 0.40
-			sun.rotation_degrees = Vector3(-48.0, 25.0, 0.0)
+			_sun_light.light_color = Color(0.55, 0.68, 0.95)
+			_sun_light.light_energy = 0.40
+			_sun_light.rotation_degrees = Vector3(-48.0, 25.0, 0.0)
 			env.fog_light_color = Color(0.06, 0.09, 0.18)
 		_:
-			if pano_mat != null:
-				pano_mat.energy_multiplier = 1.05
-			elif proc_mat != null:
-				proc_mat.sky_top_color = Color(0.22, 0.54, 0.88)
-				proc_mat.sky_horizon_color = Color(0.74, 0.84, 0.92)
-				proc_mat.sky_curve = 0.15
-				proc_mat.sky_energy_multiplier = 1.1
-				proc_mat.ground_bottom_color = Color(0.28, 0.24, 0.18)
-				proc_mat.ground_horizon_color = Color(0.65, 0.64, 0.58)
-				proc_mat.sun_angle_max = 28.0
+			if _pano_sky_mat != null:
+				_pano_sky_mat.energy_multiplier = 1.05
+			elif _proc_sky_mat != null:
+				_proc_sky_mat.sky_top_color = Color(0.22, 0.54, 0.88)
+				_proc_sky_mat.sky_horizon_color = Color(0.74, 0.84, 0.92)
+				_proc_sky_mat.sky_curve = 0.15
+				_proc_sky_mat.sky_energy_multiplier = 1.1
+				_proc_sky_mat.ground_bottom_color = Color(0.28, 0.24, 0.18)
+				_proc_sky_mat.ground_horizon_color = Color(0.65, 0.64, 0.58)
+				_proc_sky_mat.sun_angle_max = 28.0
 			env.background_energy_multiplier = 1.0
 			env.ambient_light_sky_contribution = 0.85
 			env.ambient_light_color = Color(0.88, 0.92, 0.98)
 			env.ambient_light_energy = 0.85
 			env.tonemap_exposure = 1.05
 			env.tonemap_white = 6.0
-			sun.light_color = Color(1.0, 0.97, 0.90)
-			sun.light_energy = 1.40
-			sun.rotation_degrees = Vector3(-55.0, -30.0, 0.0)
+			_sun_light.light_color = Color(1.0, 0.97, 0.90)
+			_sun_light.light_energy = 1.40
+			_sun_light.rotation_degrees = Vector3(-55.0, -30.0, 0.0)
 			env.fog_light_color = Color(0.85, 0.78, 0.65)
 
-	var world_env := WorldEnvironment.new()
-	world_env.name = "WorldEnvironment"
-	world_env.environment = env
-	add_child(world_env)
-	add_child(sun)
+	var night_or_sunset := (shift_time != "daylight")
+	if _landmarks != null and _landmarks.has_method("set_night_lighting"):
+		_landmarks.set_night_lighting(night_or_sunset)
+	if _bus != null and is_instance_valid(_bus) and _bus.has_method("set_lights_enabled"):
+		_bus.set_lights_enabled(night_or_sunset)
 
 
 func _build_road_polyline() -> void:
 	# Clockwise Nairobi Route 33 loop (radius 60m rounded rectangle: x in [-340, 280], z in [-200, 220]).
 	var pts := PackedVector2Array()
 	var radius := 60.0
-	var arc_steps := 14
+	var arc_steps := 16
 
-	# Top straight (CBD): (-280, -200) -> (220, -200)
 	_append_line_points(pts, Vector2(-280.0, -200.0), Vector2(220.0, -200.0), 16)
-	# Top-right corner: center (220, -140), -PI/2 -> 0
 	_append_arc_points(pts, Vector2(220.0, -140.0), radius, -PI * 0.5, 0.0, arc_steps)
-	# Right straight (Uhuru Hwy): (280, -140) -> (280, 160)
 	_append_line_points(pts, Vector2(280.0, -140.0), Vector2(280.0, 160.0), 10)
-	# Bottom-right corner: center (220, 160), 0 -> PI/2
 	_append_arc_points(pts, Vector2(220.0, 160.0), radius, 0.0, PI * 0.5, arc_steps)
-	# Bottom straight (Mombasa Rd): (220, 220) -> (-280, 220)
 	_append_line_points(pts, Vector2(220.0, 220.0), Vector2(-280.0, 220.0), 16)
-	# Bottom-left corner: center (-280, 160), PI/2 -> PI
 	_append_arc_points(pts, Vector2(-280.0, 160.0), radius, PI * 0.5, PI, arc_steps)
-	# Left straight (Outer Expressway): (-340, 160) -> (-340, -140)
 	_append_line_points(pts, Vector2(-340.0, 160.0), Vector2(-340.0, -140.0), 10)
-	# Top-left corner: center (-280, -140), PI -> 1.5*PI
 	_append_arc_points(pts, Vector2(-280.0, -140.0), radius, PI, PI * 1.5, arc_steps)
 
 	_road_polyline = pts
@@ -360,7 +419,6 @@ func _append_arc_points(pts: PackedVector2Array, center: Vector2, radius: float,
 
 
 func _build_ground_and_road() -> void:
-	# Single flat collision ground plane at y=0.0 so VehicleWheel3D never snags on seams.
 	var ground_body := StaticBody3D.new()
 	ground_body.name = "GroundCollision"
 	var ground_shape := CollisionShape3D.new()
@@ -383,28 +441,21 @@ func _build_ground_and_road() -> void:
 	ground_mesh_inst.position = Vector3(0.0, -0.02, 0.0)
 	add_child(ground_mesh_inst)
 
-	# Procedural road asphalt, curbs, yellow edge lines, and dashed white center line.
 	var n := _road_polyline.size()
 	var half_w := ROAD_WIDTH * 0.5
 
 	var asphalt_st := SurfaceTool.new()
 	asphalt_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
 	var yellow_st := SurfaceTool.new()
 	yellow_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
 	var curb_st := SurfaceTool.new()
 	curb_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
 	var yellow_curb_st := SurfaceTool.new()
 	yellow_curb_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
 	var black_curb_st := SurfaceTool.new()
 	black_curb_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
 	var murram_st := SurfaceTool.new()
 	murram_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
 	var dash_st := SurfaceTool.new()
 	dash_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
@@ -427,24 +478,20 @@ func _build_ground_and_road() -> void:
 
 		var c0 := Vector3(p0.x, 0.01, p0.y)
 		var c1 := Vector3(p1.x, 0.01, p1.y)
+		_add_quad(asphalt_st, c0 + l0 * half_w, c0 - l0 * half_w, c1 - l1 * half_w, c1 + l1 * half_w, Vector3.UP)
 
-		_add_quad(asphalt_st, c0 + l0 * half_w, c0 - l0 * half_w, c1 - l1 * half_w, c1 + l1 * half_w)
-
-		# Yellow edge lines along both outer edges + double solid yellow center median
 		var y0 := Vector3(p0.x, 0.024, p0.y)
 		var y1 := Vector3(p1.x, 0.024, p1.y)
-		_add_quad(yellow_st, y0 + l0 * (half_w - 0.18), y0 + l0 * (half_w - 0.38), y1 + l1 * (half_w - 0.38), y1 + l1 * (half_w - 0.18))
-		_add_quad(yellow_st, y0 - l0 * (half_w - 0.38), y0 - l0 * (half_w - 0.18), y1 - l1 * (half_w - 0.18), y1 - l1 * (half_w - 0.38))
-		_add_quad(yellow_st, y0 + l0 * 0.31, y0 + l0 * 0.17, y1 + l1 * 0.17, y1 + l1 * 0.31)
-		_add_quad(yellow_st, y0 - l0 * 0.17, y0 - l0 * 0.31, y1 - l1 * 0.31, y1 - l1 * 0.17)
+		_add_quad(yellow_st, y0 + l0 * (half_w - 0.18), y0 + l0 * (half_w - 0.38), y1 + l1 * (half_w - 0.38), y1 + l1 * (half_w - 0.18), Vector3.UP)
+		_add_quad(yellow_st, y0 - l0 * (half_w - 0.38), y0 - l0 * (half_w - 0.18), y1 - l1 * (half_w - 0.18), y1 - l1 * (half_w - 0.38), Vector3.UP)
+		_add_quad(yellow_st, y0 + l0 * 0.31, y0 + l0 * 0.17, y1 + l1 * 0.17, y1 + l1 * 0.31, Vector3.UP)
+		_add_quad(yellow_st, y0 - l0 * 0.17, y0 - l0 * 0.31, y1 - l1 * 0.31, y1 - l1 * 0.17, Vector3.UP)
 
-		# Warm Kenyan red-earth (murram) shoulders outside both curbs
 		var m0 := Vector3(p0.x, 0.005, p0.y)
 		var m1 := Vector3(p1.x, 0.005, p1.y)
-		_add_quad(murram_st, m0 + l0 * (half_w + 3.5), m0 + l0 * (half_w + 0.9), m1 + l1 * (half_w + 0.9), m1 + l1 * (half_w + 3.5))
-		_add_quad(murram_st, m0 - l0 * (half_w + 0.9), m0 - l0 * (half_w + 3.5), m1 - l1 * (half_w + 3.5), m1 - l1 * (half_w + 0.9))
+		_add_quad(murram_st, m0 + l0 * (half_w + 3.5), m0 + l0 * (half_w + 0.9), m1 + l1 * (half_w + 0.9), m1 + l1 * (half_w + 3.5), Vector3.UP)
+		_add_quad(murram_st, m0 - l0 * (half_w + 0.9), m0 - l0 * (half_w + 3.5), m1 - l1 * (half_w + 3.5), m1 - l1 * (half_w + 0.9), Vector3.UP)
 
-		# Raised curbs: alternating yellow/black near stages & intersections, concrete elsewhere
 		var mid2 := (p0 + p1) * 0.5
 		var near_hazard := false
 		for hz in hazard_zones:
@@ -467,10 +514,9 @@ func _build_ground_and_road() -> void:
 			_add_curb_segment(curb_st, p0, p1, l0, l1, half_w, half_w + 0.9)
 			_add_curb_segment(curb_st, p0, p1, -l0, -l1, half_w, half_w + 0.9)
 
-		# Two dashed white lane-divider lines at +5.0m and -5.0m (separating inner fast & outer slow lanes)
 		var seg_len := p0.distance_to(p1)
 		var dash_count := maxi(1, int(round(seg_len / 7.0)))
-		var lane_div := ROAD_WIDTH * 0.25 # 5.0m for 20.0m 4-lane corridor
+		var lane_div := ROAD_WIDTH * 0.25
 		for d in range(dash_count):
 			var t0 := float(d) / float(dash_count)
 			var t1 := (float(d) + 0.52) / float(dash_count)
@@ -481,10 +527,10 @@ func _build_ground_and_road() -> void:
 			var dc1 := Vector3(dp1.x, 0.026, dp1.y)
 			var c_left0 := dc0 + dl * lane_div
 			var c_left1 := dc1 + dl * lane_div
-			_add_quad(dash_st, c_left0 + dl * 0.11, c_left0 - dl * 0.11, c_left1 - dl * 0.11, c_left1 + dl * 0.11)
+			_add_quad(dash_st, c_left0 + dl * 0.11, c_left0 - dl * 0.11, c_left1 - dl * 0.11, c_left1 + dl * 0.11, Vector3.UP)
 			var c_right0 := dc0 - dl * lane_div
 			var c_right1 := dc1 - dl * lane_div
-			_add_quad(dash_st, c_right0 + dl * 0.11, c_right0 - dl * 0.11, c_right1 - dl * 0.11, c_right1 + dl * 0.11)
+			_add_quad(dash_st, c_right0 + dl * 0.11, c_right0 - dl * 0.11, c_right1 - dl * 0.11, c_right1 + dl * 0.11, Vector3.UP)
 
 	var asphalt_mat := StandardMaterial3D.new()
 	if ResourceLoader.exists(ASPHALT_COLOR_TEX) and ResourceLoader.exists(ASPHALT_NORMAL_TEX) and ResourceLoader.exists(ASPHALT_ROUGH_TEX):
@@ -499,26 +545,8 @@ func _build_ground_and_road() -> void:
 		asphalt_mat.uv1_world_triplanar = true
 		asphalt_mat.uv1_scale = Vector3(0.22, 0.22, 0.22)
 	else:
-		var asphalt_noise := FastNoiseLite.new()
-		asphalt_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
-		asphalt_noise.seed = 3301
-		asphalt_noise.frequency = 0.09
-		asphalt_noise.fractal_octaves = 4
-		var asphalt_ramp := Gradient.new()
-		asphalt_ramp.set_color(0, Color(0.09, 0.095, 0.105))
-		asphalt_ramp.set_color(1, Color(0.23, 0.23, 0.24))
-		var asphalt_albedo_tex := NoiseTexture2D.new()
-		asphalt_albedo_tex.width = 512
-		asphalt_albedo_tex.height = 512
-		asphalt_albedo_tex.seamless = true
-		asphalt_albedo_tex.noise = asphalt_noise
-		asphalt_albedo_tex.color_ramp = asphalt_ramp
-		asphalt_mat.albedo_color = Color.WHITE
-		asphalt_mat.albedo_texture = asphalt_albedo_tex
+		asphalt_mat.albedo_color = Color(0.18, 0.19, 0.21)
 		asphalt_mat.roughness = 0.88
-		asphalt_mat.uv1_triplanar = true
-		asphalt_mat.uv1_world_triplanar = true
-		asphalt_mat.uv1_scale = Vector3(0.18, 0.18, 0.18)
 	_commit_mesh(asphalt_st, "RoadAsphalt", asphalt_mat)
 
 	var yellow_mat := StandardMaterial3D.new()
@@ -563,20 +591,25 @@ func _get_left_dir(idx: int) -> Vector3:
 	return Vector3.UP.cross(t3).normalized()
 
 
-func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
-	st.set_normal(Vector3.UP)
-	st.add_vertex(a)
-	st.set_normal(Vector3.UP)
-	st.add_vertex(b)
-	st.set_normal(Vector3.UP)
-	st.add_vertex(c)
-
-	st.set_normal(Vector3.UP)
-	st.add_vertex(a)
-	st.set_normal(Vector3.UP)
-	st.add_vertex(c)
-	st.set_normal(Vector3.UP)
-	st.add_vertex(d)
+func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, want_normal: Vector3 = Vector3.UP) -> void:
+	var n := want_normal.normalized()
+	if n.length_squared() < 0.0001:
+		n = Vector3.UP
+	# Godot CW front-face convention: (b - a).cross(c - a) points opposite to outward normal
+	if (b - a).cross(c - a).dot(n) <= 0.0:
+		st.set_normal(n); st.add_vertex(a)
+		st.set_normal(n); st.add_vertex(b)
+		st.set_normal(n); st.add_vertex(c)
+		st.set_normal(n); st.add_vertex(a)
+		st.set_normal(n); st.add_vertex(c)
+		st.set_normal(n); st.add_vertex(d)
+	else:
+		st.set_normal(n); st.add_vertex(a)
+		st.set_normal(n); st.add_vertex(d)
+		st.set_normal(n); st.add_vertex(c)
+		st.set_normal(n); st.add_vertex(a)
+		st.set_normal(n); st.add_vertex(c)
+		st.set_normal(n); st.add_vertex(b)
 
 
 func _add_curb_segment(st: SurfaceTool, p0: Vector2, p1: Vector2, dir0: Vector3, dir1: Vector3, inner_r: float, outer_r: float) -> void:
@@ -587,22 +620,9 @@ func _add_curb_segment(st: SurfaceTool, p0: Vector2, p1: Vector2, dir0: Vector3,
 	var i1_t := Vector3(p1.x, h, p1.y) + dir1 * inner_r
 	var o0_t := Vector3(p0.x, h, p0.y) + dir0 * outer_r
 	var o1_t := Vector3(p1.x, h, p1.y) + dir1 * outer_r
-	# Top face
-	_add_quad(st, o0_t, i0_t, i1_t, o1_t)
-	# Inner vertical face
+	_add_quad(st, o0_t, i0_t, i1_t, o1_t, Vector3.UP)
 	var side_n := -((dir0 + dir1) * 0.5).normalized()
-	st.set_normal(side_n)
-	st.add_vertex(i0_t)
-	st.set_normal(side_n)
-	st.add_vertex(i0_b)
-	st.set_normal(side_n)
-	st.add_vertex(i1_b)
-	st.set_normal(side_n)
-	st.add_vertex(i0_t)
-	st.set_normal(side_n)
-	st.add_vertex(i1_b)
-	st.set_normal(side_n)
-	st.add_vertex(i1_t)
+	_add_quad(st, i0_t, i0_b, i1_b, i1_t, side_n)
 
 
 func _commit_mesh(st: SurfaceTool, node_name: String, mat: Material) -> void:
@@ -614,25 +634,44 @@ func _commit_mesh(st: SurfaceTool, node_name: String, mat: Material) -> void:
 
 
 func _build_stages() -> void:
-	# 5 sequential left-curb stages along the clockwise loop.
-	var defs: Array[Dictionary] = [
-		{"pos": Vector3(-140.0, 0.0, -200.0), "fwd": Vector3(1.0, 0.0, 0.0)},  # 1: Kencom / Railways Terminal
-		{"pos": Vector3(280.0, 0.0, -10.0),   "fwd": Vector3(0.0, 0.0, 1.0)},  # 2: Nyayo Stadium Stage
-		{"pos": Vector3(20.0, 0.0, 220.0),    "fwd": Vector3(-1.0, 0.0, 0.0)}, # 3: Bellevue / South C
-		{"pos": Vector3(-340.0, 0.0, 90.0),   "fwd": Vector3(0.0, 0.0, -1.0)}, # 4: Cabanas Stage
-		{"pos": Vector3(-340.0, 0.0, -110.0), "fwd": Vector3(0.0, 0.0, -1.0)}, # 5: Syokimau Terminus
-	]
+	var steel_mat := StandardMaterial3D.new()
+	steel_mat.albedo_color = Color(0.23, 0.27, 0.31)
+	steel_mat.metallic = 0.72
+	steel_mat.roughness = 0.40
+
+	var canopy_mat := StandardMaterial3D.new()
+	canopy_mat.albedo_color = Color(0.66, 0.71, 0.75)
+	canopy_mat.metallic = 0.55
+	canopy_mat.roughness = 0.34
+
+	var bench_mat := StandardMaterial3D.new()
+	bench_mat.albedo_color = Color(0.38, 0.42, 0.45)
+	bench_mat.metallic = 0.50
+	bench_mat.roughness = 0.52
+
+	var platform_mat := StandardMaterial3D.new()
+	platform_mat.albedo_color = Color(0.55, 0.52, 0.48)
+	platform_mat.roughness = 0.88
+
+	var glass_mat := StandardMaterial3D.new()
+	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_mat.albedo_color = Color(0.55, 0.76, 0.87, 0.32)
+	glass_mat.roughness = 0.14
+	glass_mat.metallic = 0.22
+
+	var layby_mat := StandardMaterial3D.new()
+	layby_mat.albedo_color = Color(0.27, 0.29, 0.31)
+	layby_mat.roughness = 0.88
 
 	for i in range(STAGE_NAMES.size()):
-		var cfg := defs[i]
+		var cfg := STAGE_DEFS[i]
 		var center_pos: Vector3 = cfg["pos"]
-		var fwd: Vector3 = cfg["fwd"].normalized()
+		var fwd: Vector3 = (cfg["fwd"] as Vector3).normalized()
 		var left_dir := Vector3.UP.cross(fwd).normalized()
 		var basis := Basis(left_dir, Vector3.UP, fwd).orthonormalized()
 
-		# Zone covers the outer left bus lane & curb so stopping in the outer bus lane cleanly registers.
 		var zone_pos := center_pos + left_dir * (ROAD_WIDTH * 0.375)
-		var curb_pos := center_pos + left_dir * (ROAD_WIDTH * 0.5 + 2.4)
+		var curb_pos := center_pos + left_dir * (ROAD_WIDTH * 0.5 + 2.8)
 
 		var stage_root := Node3D.new()
 		stage_root.name = "Stage_%d" % (i + 1)
@@ -650,7 +689,6 @@ func _build_stages() -> void:
 		area.add_child(col)
 		stage_root.add_child(area)
 
-		# Glowing ground strip marker
 		var marker_mat := StandardMaterial3D.new()
 		marker_mat.albedo_color = Color(0.15, 0.85, 0.45)
 		marker_mat.emission_enabled = true
@@ -665,60 +703,79 @@ func _build_stages() -> void:
 		ground_ring.position = Vector3(0.0, 0.04, 0.0)
 		stage_root.add_child(ground_ring)
 
-		# Shelter canopy & vertical beacon on the left curb
+		# Asphalt lay-by pad + curved Nairobi interlocking-paver shelter on left curb
 		var shelter := Node3D.new()
-		shelter.name = "Shelter"
+		shelter.name = "Shelter_%d" % (i + 1)
 		shelter.position = curb_pos
 		shelter.basis = basis
 		add_child(shelter)
 
-		var roof_mesh := MeshInstance3D.new()
-		var roof_box := BoxMesh.new()
-		roof_box.size = Vector3(2.9, 0.16, 9.2)
-		var roof_mat := StandardMaterial3D.new()
-		roof_mat.albedo_color = Color(0.24, 0.42, 0.32)
-		roof_mat.metallic = 0.55
-		roof_mat.roughness = 0.38
-		roof_mesh.mesh = roof_box
-		roof_mesh.material_override = roof_mat
-		roof_mesh.position = Vector3(0.0, 3.22, 0.0)
-		shelter.add_child(roof_mesh)
+		var layby := MeshInstance3D.new()
+		var layby_box := BoxMesh.new()
+		layby_box.size = Vector3(3.4, 0.04, 22.0)
+		layby.mesh = layby_box
+		layby.material_override = layby_mat
+		layby.position = Vector3(-1.9, 0.015, 0.0)
+		shelter.add_child(layby)
 
-		var rib_box := BoxMesh.new()
-		rib_box.size = Vector3(2.95, 0.05, 0.12)
-		var rib_mat := StandardMaterial3D.new()
-		rib_mat.albedo_color = Color(0.32, 0.48, 0.38)
-		rib_mat.metallic = 0.65
-		rib_mat.roughness = 0.32
-		for r_z in [-3.6, -2.4, -1.2, 0.0, 1.2, 2.4, 3.6]:
-			var rib := MeshInstance3D.new()
-			rib.mesh = rib_box
-			rib.material_override = rib_mat
-			rib.position = Vector3(0.0, 3.31, r_z)
-			shelter.add_child(rib)
+		var platform := MeshInstance3D.new()
+		var plat_box := BoxMesh.new()
+		plat_box.size = Vector3(3.4, 0.24, 12.6)
+		platform.mesh = plat_box
+		platform.material_override = platform_mat
+		platform.position = Vector3(0.15, 0.06, 0.0)
+		shelter.add_child(platform)
 
-		var post_mesh := CylinderMesh.new()
-		post_mesh.top_radius = 0.09
-		post_mesh.bottom_radius = 0.09
-		post_mesh.height = 3.2
-		post_mesh.radial_segments = 8
-		var post_mat := StandardMaterial3D.new()
-		post_mat.albedo_color = Color(0.26, 0.28, 0.30)
-		post_mat.metallic = 0.6
-		post_mat.roughness = 0.4
-		for p_z in [-3.8, 3.8]:
+		var canopy := MeshInstance3D.new()
+		var canopy_box := BoxMesh.new()
+		canopy_box.size = Vector3(2.8, 0.14, 9.0)
+		canopy.mesh = canopy_box
+		canopy.material_override = canopy_mat
+		canopy.position = Vector3(0.15, 3.16, 0.0)
+		canopy.rotation = Vector3(0.0, 0.0, 0.14)
+		shelter.add_child(canopy)
+
+		var back_glass := MeshInstance3D.new()
+		var bg_box := BoxMesh.new()
+		bg_box.size = Vector3(0.08, 2.45, 8.2)
+		back_glass.mesh = bg_box
+		back_glass.material_override = glass_mat
+		back_glass.position = Vector3(1.12, 1.65, 0.0)
+		shelter.add_child(back_glass)
+
+		for sz: float in [-4.15, 4.15]:
+			var side_glass := MeshInstance3D.new()
+			var sg_box := BoxMesh.new()
+			sg_box.size = Vector3(1.7, 2.35, 0.08)
+			side_glass.mesh = sg_box
+			side_glass.material_override = glass_mat
+			side_glass.position = Vector3(0.28, 1.60, sz)
+			shelter.add_child(side_glass)
+
+		# Slatted commuter bench (seat top at y = 0.62m)
+		var bench := MeshInstance3D.new()
+		var bench_box := BoxMesh.new()
+		bench_box.size = Vector3(0.58, 0.09, 6.8)
+		bench.mesh = bench_box
+		bench.material_override = bench_mat
+		bench.position = Vector3(0.58, 0.62, 0.0)
+		shelter.add_child(bench)
+
+		var post_box := BoxMesh.new()
+		post_box.size = Vector3(0.14, 2.9, 0.14)
+		for pz: float in [-4.15, -1.4, 1.4, 4.15]:
 			var post := MeshInstance3D.new()
-			post.mesh = post_mesh
-			post.material_override = post_mat
-			post.position = Vector3(0.85, 1.6, p_z)
+			post.mesh = post_box
+			post.material_override = steel_mat
+			post.position = Vector3(1.12, 1.62, pz)
 			shelter.add_child(post)
 
 		var beacon := MeshInstance3D.new()
 		var beacon_box := BoxMesh.new()
-		beacon_box.size = Vector3(0.45, 7.0, 0.45)
+		beacon_box.size = Vector3(0.36, 6.2, 0.36)
 		beacon.mesh = beacon_box
 		beacon.material_override = marker_mat
-		beacon.position = Vector3(0.0, 3.5, 0.0)
+		beacon.position = Vector3(0.1, 3.1, 5.2)
 		shelter.add_child(beacon)
 
 		var label := Label3D.new()
@@ -726,75 +783,23 @@ func _build_stages() -> void:
 		label.font_size = 72
 		label.pixel_size = 0.015
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.shaded = false
 		label.modulate = Color(1.0, 0.96, 0.72)
 		label.outline_modulate = Color(0.05, 0.08, 0.06)
 		label.outline_size = 10
-		label.position = Vector3(0.0, 7.6, 0.0)
+		label.position = Vector3(0.1, 7.6, 0.0)
 		shelter.add_child(label)
-
-		var pax_colors: Array[Color] = [
-			Color(0.86, 0.24, 0.20),
-			Color(0.18, 0.56, 0.82),
-			Color(0.92, 0.72, 0.16),
-			Color(0.22, 0.68, 0.38),
-			Color(0.75, 0.34, 0.68),
-		]
-		var pax_skin_mat := StandardMaterial3D.new()
-		pax_skin_mat.albedo_color = Color(0.36, 0.22, 0.14)
-		pax_skin_mat.roughness = 0.8
-
-		var pax_body_mesh := CapsuleMesh.new()
-		pax_body_mesh.radius = 0.22
-		pax_body_mesh.height = 1.5
-		pax_body_mesh.radial_segments = 6
-		pax_body_mesh.rings = 2
-
-		var pax_head_mesh := SphereMesh.new()
-		pax_head_mesh.radius = 0.14
-		pax_head_mesh.height = 0.28
-		pax_head_mesh.radial_segments = 6
-		pax_head_mesh.rings = 4
-
-		var pax_list: Array[Dictionary] = []
-		var pax_count := _rng.randi_range(3, 5)
-		for p_i in range(pax_count):
-			var fig := Node3D.new()
-			fig.name = "StagePax_%d_%d" % [i + 1, p_i]
-			var body_mi := MeshInstance3D.new()
-			body_mi.mesh = pax_body_mesh
-			var shirt_mat := StandardMaterial3D.new()
-			shirt_mat.albedo_color = pax_colors[(i + p_i) % pax_colors.size()]
-			shirt_mat.roughness = 0.75
-			body_mi.material_override = shirt_mat
-			body_mi.position = Vector3(0.0, 0.75, 0.0)
-			fig.add_child(body_mi)
-
-			var head_mi := MeshInstance3D.new()
-			head_mi.mesh = pax_head_mesh
-			head_mi.material_override = pax_skin_mat
-			head_mi.position = Vector3(0.0, 1.62, 0.0)
-			fig.add_child(head_mi)
-
-			var local_off := Vector3(_rng.randf_range(-0.7, 0.7), 0.0, _rng.randf_range(-3.2, 3.2))
-			var home_pos := shelter.position + shelter.basis * local_off
-			fig.position = home_pos
-			fig.basis = basis
-			add_child(fig)
-			pax_list.append({"node": fig, "home": home_pos})
 
 		_stage_entries.append({
 			"area": area,
 			"world_pos": zone_pos,
+			"fwd": fwd,
 			"marker_mat": marker_mat,
 			"beacon": beacon,
-			"pax": pax_list,
-			"pax_state": "home",
-			"pax_tweens": [],
 		})
 
 
 func _build_radar_zones() -> void:
-	# 2 NTSA 50 km/h Speed Radar Zones on fast straightaways
 	var defs: Array[Dictionary] = [
 		{"pos": Vector3(135.0, 0.0, 220.0),  "fwd": Vector3(-1.0, 0.0, 0.0)}, # Mombasa Rd
 		{"pos": Vector3(-340.0, 0.0, -10.0), "fwd": Vector3(0.0, 0.0, -1.0)}, # Outer Expressway
@@ -802,7 +807,7 @@ func _build_radar_zones() -> void:
 	for i in range(defs.size()):
 		var cfg := defs[i]
 		var pos: Vector3 = cfg["pos"]
-		var fwd: Vector3 = cfg["fwd"].normalized()
+		var fwd: Vector3 = (cfg["fwd"] as Vector3).normalized()
 		var left_dir := Vector3.UP.cross(fwd).normalized()
 		var basis := Basis(left_dir, Vector3.UP, fwd).orthonormalized()
 
@@ -821,7 +826,6 @@ func _build_radar_zones() -> void:
 		area.add_child(col)
 		radar.add_child(area)
 
-		# Roadside NTSA speed camera post
 		var post := MeshInstance3D.new()
 		var post_box := BoxMesh.new()
 		post_box.size = Vector3(0.35, 4.5, 0.35)
@@ -837,6 +841,7 @@ func _build_radar_zones() -> void:
 		label.font_size = 64
 		label.pixel_size = 0.014
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.shaded = false
 		label.modulate = Color(1.0, 0.3, 0.22)
 		label.position = Vector3(ROAD_WIDTH * 0.5 + 1.4, 5.2, 0.0)
 		radar.add_child(label)
@@ -849,7 +854,6 @@ func _build_radar_zones() -> void:
 
 
 func _build_intersections() -> void:
-	# 2 major signalized cross-street intersections
 	var defs: Array[Dictionary] = [
 		{"pos": Vector3(80.0, 0.0, -200.0),  "fwd": Vector3(1.0, 0.0, 0.0),  "phase": 0.0},
 		{"pos": Vector3(-170.0, 0.0, 220.0), "fwd": Vector3(-1.0, 0.0, 0.0), "phase": 4.5},
@@ -864,11 +868,10 @@ func _build_intersections() -> void:
 	for i in range(defs.size()):
 		var cfg := defs[i]
 		var pos: Vector3 = cfg["pos"]
-		var fwd: Vector3 = cfg["fwd"].normalized()
+		var fwd: Vector3 = (cfg["fwd"] as Vector3).normalized()
 		var left_dir := Vector3.UP.cross(fwd).normalized()
 		var basis := Basis(left_dir, Vector3.UP, fwd).orthonormalized()
 
-		# Cross-road visual strip
 		var cross := MeshInstance3D.new()
 		cross.name = "CrossRoad_%d" % (i + 1)
 		var cross_box := BoxMesh.new()
@@ -879,7 +882,6 @@ func _build_intersections() -> void:
 		cross.basis = basis
 		add_child(cross)
 
-		# White stop line covering both forward lanes just before intersection
 		var stop_line := MeshInstance3D.new()
 		var stop_box := BoxMesh.new()
 		stop_box.size = Vector3(ROAD_WIDTH * 0.48, 0.03, 0.65)
@@ -889,7 +891,6 @@ func _build_intersections() -> void:
 		stop_line.basis = basis
 		add_child(stop_line)
 
-		# Traffic light pole (TrafficLightNode exposes is_red() and joins group "traffic_light")
 		var light_node := TrafficLightNode.new()
 		light_node.name = "TrafficLight_%d" % (i + 1)
 		light_node.timer = float(cfg["phase"])
@@ -918,7 +919,6 @@ func _build_intersections() -> void:
 		light_node.yellow_mat = _make_signal_bulb(light_node, Vector3(0.0, 5.20, -0.32), Color(1.0, 0.82, 0.12))
 		light_node.green_mat = _make_signal_bulb(light_node, Vector3(0.0, 4.65, -0.32), Color(0.16, 0.95, 0.35))
 
-		# Layer-4 stop bars for AI traffic RayCast3D sensors (player bus ignores layer 4)
 		var stop_bar := StaticBody3D.new()
 		stop_bar.collision_layer = 8
 		stop_bar.collision_mask = 0
@@ -947,7 +947,6 @@ func _build_intersections() -> void:
 		add_child(light_node)
 		_traffic_lights.append(light_node)
 
-		# Red-light violation detector Area3D covering both forward lanes just past stop line
 		var detector := Area3D.new()
 		detector.name = "RedLightDetector_%d" % (i + 1)
 		detector.position = pos - fwd * 5.0 + left_dir * (ROAD_WIDTH * 0.25)
@@ -984,7 +983,6 @@ func _make_signal_bulb(parent_node: Node3D, local_pos: Vector3, emission_color: 
 
 
 func _build_fuel_bay() -> void:
-	# Glowing green Diesel Fuel Bay along Mombasa Rd (left curb)
 	var center_pos := Vector3(-80.0, 0.0, 220.0)
 	var fwd := Vector3(-1.0, 0.0, 0.0)
 	var left_dir := Vector3.UP.cross(fwd).normalized()
@@ -1032,6 +1030,7 @@ func _build_fuel_bay() -> void:
 	label.font_size = 64
 	label.pixel_size = 0.015
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.shaded = false
 	label.modulate = Color(0.35, 1.0, 0.55)
 	label.position = Vector3(ROAD_WIDTH * 0.125 + 1.8, 3.6, 0.0)
 	bay_root.add_child(label)
@@ -1040,6 +1039,10 @@ func _build_fuel_bay() -> void:
 func _build_nairobi_buildings() -> void:
 	var build_rng := RandomNumberGenerator.new()
 	build_rng.seed = 332026
+
+	var footprints: Array[Rect2] = []
+	if _landmarks != null and _landmarks.has_method("get_landmark_footprints"):
+		footprints = _landmarks.get_landmark_footprints()
 
 	var available_cbd: Array[Dictionary] = []
 	var available_suburb: Array[Dictionary] = []
@@ -1054,7 +1057,7 @@ func _build_nairobi_buildings() -> void:
 		available_cbd = available_suburb
 
 	if available_suburb.is_empty() and available_cbd.is_empty():
-		_build_fallback_nairobi_buildings(build_rng)
+		_build_fallback_nairobi_buildings(build_rng, footprints)
 		return
 
 	var transforms_by_path: Dictionary = {}
@@ -1063,18 +1066,25 @@ func _build_nairobi_buildings() -> void:
 	var kicc_pos := Vector2(-90.0, -145.0)
 
 	for _attempt in range(750):
-		if placed_count >= 120:
+		if placed_count >= 105:
 			break
 		var x := build_rng.randf_range(-440.0, 380.0)
 		var z := build_rng.randf_range(-300.0, 320.0)
 		var p2 := Vector2(x, z)
 
-		# Avoid cross-road strips near intersections
 		if absf(x - 80.0) < 16.0 and absf(z - (-200.0)) < 58.0:
 			continue
 		if absf(x - (-170.0)) < 16.0 and absf(z - 220.0) < 58.0:
 			continue
 		if p2.distance_to(fuel_pos) < 22.0 or p2.distance_to(kicc_pos) < 24.0:
+			continue
+
+		var inside_landmark := false
+		for fp in footprints:
+			if fp.has_point(p2):
+				inside_landmark = true
+				break
+		if inside_landmark:
 			continue
 
 		var near_stage := false
@@ -1128,7 +1138,7 @@ func _build_nairobi_buildings() -> void:
 	_build_kicc_landmark()
 
 
-func _build_fallback_nairobi_buildings(build_rng: RandomNumberGenerator) -> void:
+func _build_fallback_nairobi_buildings(build_rng: RandomNumberGenerator, footprints: Array[Rect2]) -> void:
 	var palettes: Array[Color] = [
 		Color(0.68, 0.65, 0.60),
 		Color(0.36, 0.48, 0.62),
@@ -1137,12 +1147,19 @@ func _build_fallback_nairobi_buildings(build_rng: RandomNumberGenerator) -> void
 	var transforms_by_palette: Array[Array] = [[], [], []]
 	var candidates := 0
 	for _attempt in range(500):
-		if candidates >= 120:
+		if candidates >= 105:
 			break
 		var x := build_rng.randf_range(-430.0, 370.0)
 		var z := build_rng.randf_range(-290.0, 310.0)
 		var p2 := Vector2(x, z)
 		if _distance_to_road(p2) < 22.0:
+			continue
+		var inside_landmark := false
+		for fp in footprints:
+			if fp.has_point(p2):
+				inside_landmark = true
+				break
+		if inside_landmark:
 			continue
 		var in_cbd := (z < -90.0 and x > -260.0 and x < 240.0)
 		var w := build_rng.randf_range(12.0, 24.0)
@@ -1177,21 +1194,50 @@ func _build_fallback_nairobi_buildings(build_rng: RandomNumberGenerator) -> void
 
 
 func _build_kicc_landmark() -> void:
-	# Iconic KICC-style tower near Kencom CBD (outside road loop)
-	var kicc := MeshInstance3D.new()
-	kicc.name = "KICC_Landmark"
+	var kicc_group := Node3D.new()
+	kicc_group.name = "KICC_Landmark"
+	kicc_group.position = Vector3(-90.0, 0.0, -145.0)
+	add_child(kicc_group)
+
+	var kicc_mat := StandardMaterial3D.new()
+	kicc_mat.albedo_color = Color(0.76, 0.58, 0.42)
+	kicc_mat.roughness = 0.75
+
+	var tower := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 11.0
 	cyl.bottom_radius = 12.5
 	cyl.height = 76.0
-	cyl.radial_segments = 14
-	var kicc_mat := StandardMaterial3D.new()
-	kicc_mat.albedo_color = Color(0.76, 0.58, 0.42)
-	kicc_mat.roughness = 0.75
-	kicc.mesh = cyl
-	kicc.material_override = kicc_mat
-	kicc.position = Vector3(-90.0, 38.0, -145.0)
-	add_child(kicc)
+	cyl.radial_segments = 16
+	tower.mesh = cyl
+	tower.material_override = kicc_mat
+	tower.position = Vector3(0.0, 38.0, 0.0)
+	kicc_group.add_child(tower)
+
+	var cap := MeshInstance3D.new()
+	var cap_cyl := CylinderMesh.new()
+	cap_cyl.top_radius = 13.5
+	cap_cyl.bottom_radius = 9.5
+	cap_cyl.height = 5.0
+	cap_cyl.radial_segments = 16
+	cap.mesh = cap_cyl
+	cap.material_override = kicc_mat
+	cap.position = Vector3(0.0, 78.5, 0.0)
+	kicc_group.add_child(cap)
+
+	var beacon := MeshInstance3D.new()
+	var beacon_sphere := SphereMesh.new()
+	beacon_sphere.radius = 0.8
+	beacon_sphere.height = 1.6
+	var beacon_mat := StandardMaterial3D.new()
+	beacon_mat.albedo_color = Color(1.0, 0.18, 0.18)
+	beacon_mat.emission_enabled = true
+	beacon_mat.emission = Color(1.0, 0.18, 0.18)
+	beacon_mat.emission_energy_multiplier = 3.2
+	beacon.mesh = beacon_sphere
+	beacon.material_override = beacon_mat
+	beacon.position = Vector3(0.0, 86.0, 0.0)
+	kicc_group.add_child(beacon)
 
 
 func _build_roadside_props() -> void:
@@ -1206,9 +1252,9 @@ func _build_roadside_props() -> void:
 	var tree_canopy_xforms: Array[Transform3D] = []
 
 	var skip_points: Array[Vector2] = [
-		Vector2(-80.0, 220.0),   # Diesel Fuel Bay
-		Vector2(80.0, -200.0),   # Intersection 1
-		Vector2(-170.0, 220.0),  # Intersection 2
+		Vector2(-80.0, 220.0),
+		Vector2(80.0, -200.0),
+		Vector2(-170.0, 220.0),
 	]
 	for st in _stage_entries:
 		var p3: Vector3 = st["world_pos"]
@@ -1252,15 +1298,13 @@ func _build_roadside_props() -> void:
 
 			if not blocked:
 				var to_road2 := -outer2
-				# light-curved.glb arm extends along -Z -> align -Z toward road
 				var light_yaw := atan2(-to_road2.x, -to_road2.y)
 				var light_pos2 := pt2 + outer2 * (half_w + 0.9 + 0.8)
 				var light_scale := STREETLIGHT_TARGET_H / STREETLIGHT_HEIGHT
-				var light_xform := Transform3D(
+				light_xforms.append(Transform3D(
 					Basis(Vector3.UP, light_yaw) * Basis().scaled(Vector3.ONE * light_scale),
 					Vector3(light_pos2.x, 0.0, light_pos2.y)
-				)
-				light_xforms.append(light_xform)
+				))
 
 				if slot_idx % 2 == 1:
 					var tree_pos2 := pt2 + outer2 * (half_w + 0.9 + 4.5)
@@ -1376,11 +1420,7 @@ func _collect_glb_parts_recursive(root_node: Node3D, cur: Node, out: Array) -> v
 				if p is Node3D:
 					rel = (p as Node3D).transform * rel
 				p = p.get_parent()
-			out.append({
-				"mesh": mi.mesh,
-				"xform": rel,
-				"mat": mi.material_override,
-			})
+			out.append({"mesh": mi.mesh, "xform": rel, "mat": mi.material_override})
 	for ch in cur.get_children():
 		_collect_glb_parts_recursive(root_node, ch, out)
 
@@ -1463,17 +1503,44 @@ func _spawn_bus(shift_time: String) -> void:
 		return
 	bus_inst.name = "Bus"
 
-	# Place at loop start on the outer left bus lane facing travel direction (+X, left curb is -Z)
 	var fwd := Vector3(1.0, 0.0, 0.0)
 	var left_dir := Vector3.UP.cross(fwd).normalized()
 	var spawn_pos := Vector3(-220.0, 0.0, -200.0) + left_dir * (ROAD_WIDTH * 0.375)
 	bus_inst.position = spawn_pos
 	bus_inst.basis = Basis(left_dir, Vector3.UP, fwd).orthonormalized()
+	if menu_mode:
+		bus_inst.set("menu_mode", true)
 	add_child(bus_inst)
 	_bus = bus_inst
 
+	if menu_mode and _bus.has_method("set_menu_mode"):
+		_bus.set_menu_mode(true)
 	if _bus.has_method("set_lights_enabled"):
 		_bus.set_lights_enabled(shift_time != "daylight")
+
+
+func _setup_menu_camera() -> void:
+	_menu_camera = Camera3D.new()
+	_menu_camera.name = "MenuShowroomCamera"
+	_menu_camera.fov = 50.0
+	_menu_camera.far = 650.0
+	_menu_camera.current = true
+	add_child(_menu_camera)
+	_update_menu_camera(0.0)
+
+
+func _update_menu_camera(delta: float) -> void:
+	if _menu_camera == null or _bus == null or not is_instance_valid(_bus):
+		return
+	_menu_orbit_angle += delta * 0.14
+	var angle := -0.56 + sin(_menu_orbit_angle) * 0.22
+	var radius := 14.5
+	var bpos := _bus.global_position
+	var cam_pos := Vector3(bpos.x + cos(angle) * radius, 3.05, bpos.z + sin(angle) * radius)
+	var look_target := Vector3(bpos.x + 1.8, 1.78, bpos.z + 3.4)
+	_menu_camera.global_position = cam_pos
+	if cam_pos.distance_squared_to(look_target) > 0.01:
+		_menu_camera.look_at(look_target, Vector3.UP)
 
 
 func _spawn_hud() -> void:
@@ -1489,15 +1556,26 @@ func _spawn_hud() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_world_time += delta
 	if _bus == null or not is_instance_valid(_bus):
 		_bus = get_tree().get_first_node_in_group("player_bus") as Node3D
 		if _bus == null:
 			return
 
+	if menu_mode:
+		_update_menu_camera(delta)
+		if _passenger_system != null and _passenger_system.has_method("update_passengers"):
+			_passenger_system.update_passengers(delta, _world_time, _bus, false, active_stage_index, comfort_rating, true)
+		return
+
 	_stage_prompt_cooldown = maxf(0.0, _stage_prompt_cooldown - delta)
 	_fuel_prompt_cooldown = maxf(0.0, _fuel_prompt_cooldown - delta)
+	_comfort_warn_cooldown = maxf(0.0, _comfort_warn_cooldown - delta)
 
-	_process_active_stage(delta)
+	_process_active_stage()
+	if _passenger_system != null and _passenger_system.has_method("update_passengers"):
+		_passenger_system.update_passengers(delta, _world_time, _bus, in_stage_zone, active_stage_index, comfort_rating, false)
+	_process_comfort(delta)
 	_process_radar_zones(delta)
 	_process_intersections(delta)
 	_process_fuel_bay(delta)
@@ -1510,147 +1588,87 @@ func _is_bus_in_area(area: Area3D, world_pos: Vector3, fallback_radius: float) -
 	return d <= fallback_radius
 
 
-func _process_active_stage(delta: float) -> void:
+func _process_active_stage() -> void:
 	if _stage_entries.is_empty():
+		in_stage_zone = false
 		return
 	var entry := _stage_entries[active_stage_index]
 	var area := entry["area"] as Area3D
 	var pos: Vector3 = entry["world_pos"]
 
-	if not _is_bus_in_area(area, pos, 7.5):
-		_boarding_timer = 0.0
-		_reset_stage_pax_home(entry)
+	in_stage_zone = _is_bus_in_area(area, pos, 7.5)
+	if not in_stage_zone:
 		return
 
-	var speed := float(_bus.get("speed_kmh")) if "speed_kmh" in _bus else 0.0
-	var handbrake := bool(_bus.get("handbrake_on")) if "handbrake_on" in _bus else false
-	var doors := bool(_bus.get("doors_open")) if "doors_open" in _bus else false
-
-	if speed < 1.0 and handbrake and doors:
-		if _boarding_timer == 0.0:
-			_tween_stage_pax_to_bus(entry)
-		_boarding_timer += delta
-		if _boarding_timer >= BOARDING_DURATION:
-			_complete_boarding()
-			_boarding_timer = 0.0
-	else:
-		if speed >= 2.0 or not handbrake or not doors:
-			_boarding_timer = 0.0
-			_reset_stage_pax_home(entry)
-		if _stage_prompt_cooldown <= 0.0:
+	var exchange_active := get_boarding_phase() != "idle"
+	if not exchange_active and _stage_prompt_cooldown <= 0.0:
+		var speed := float(_bus.get("speed_kmh")) if "speed_kmh" in _bus else 0.0
+		var doors := bool(_bus.get("doors_open")) if "doors_open" in _bus else false
+		if speed >= 1.2:
 			_stage_prompt_cooldown = 3.5
-			if speed >= 1.0:
-				status_message.emit("Stop at %s (<1 km/h), apply handbrake & open doors" % get_active_stage_name())
-			elif not handbrake:
-				status_message.emit("Engage handbrake (Space) to board at %s" % get_active_stage_name())
-			elif not doors:
-				status_message.emit("Open doors (E) to board passengers")
+			status_message.emit("Stop at %s (<1 km/h) & open doors (E)" % get_active_stage_name())
+		elif not doors:
+			_stage_prompt_cooldown = 3.5
+			status_message.emit("Open doors (E) at %s for commuters" % get_active_stage_name())
 
 
-func _complete_boarding() -> void:
-	var cur_entry := _stage_entries[active_stage_index]
-	_hide_stage_pax(cur_entry)
-
+func _process_comfort(delta: float) -> void:
+	var speed := float(_bus.get("speed_kmh")) if "speed_kmh" in _bus else 0.0
+	var doors := bool(_bus.get("doors_open")) if "doors_open" in _bus else false
 	var onboard := int(_bus.get("passengers_onboard")) if "passengers_onboard" in _bus else 0
-	var max_pax := int(_bus.get("max_passengers")) if "max_passengers" in _bus else 40
+	var accel := float(_bus.get("longitudinal_accel_mps2")) if "longitudinal_accel_mps2" in _bus else 0.0
+	var throttle := float(_bus.get("throttle_level")) if "throttle_level" in _bus else 0.0
+	var exchanging := get_boarding_phase() != "idle"
 
-	# Unload some passengers first so there is room to board new commuters.
-	if onboard > 0:
-		var unloaded := _rng.randi_range(2, mini(onboard, 12))
-		onboard = maxi(0, onboard - unloaded)
+	var res := PassengerSystemScript.step_passenger_comfort(
+		comfort_rating,
+		maxf(0.0, -accel),
+		speed,
+		onboard,
+		doors,
+		throttle,
+		exchanging,
+		delta
+	)
+	comfort_rating = float(res["comfort_rating"])
+	if "comfort_rating" in _bus:
+		_bus.set("comfort_rating", comfort_rating)
 
-	var space := maxi(0, max_pax - onboard)
-	var desired_board := _rng.randi_range(5, 15)
-	var boarded := mini(desired_board, space)
-	onboard += boarded
+	if _comfort_warn_cooldown <= 0.0:
+		if bool(res["doors_open_pullaway"]):
+			_comfort_warn_cooldown = 3.0
+			status_message.emit("Close doors (E) before departing! Passenger comfort dropped")
+		elif bool(res["harsh_braking"]):
+			_comfort_warn_cooldown = 3.2
+			status_message.emit("Harsh braking! Smooth deceleration keeps passengers comfortable")
 
-	if "passengers_onboard" in _bus:
-		_bus.set("passengers_onboard", onboard)
 
-	var fare_each := _rng.randi_range(50, 100)
-	var earned := boarded * fare_each
-	gross_fares += earned
-	total_passengers_carried += boarded
-
-	fare_collected.emit(earned, boarded)
+func _on_passenger_boarded(fare_kes: int, _dest_stage_index: int) -> void:
+	gross_fares += fare_kes
+	total_passengers_carried += 1
 	if _fare_audio != null and _fare_audio.stream != null:
 		_fare_audio.play()
-	status_message.emit("Boarded %d pax (+%d KES) at %s" % [boarded, earned, get_active_stage_name()])
+
+
+func _on_passenger_alighted(_stage_index: int) -> void:
+	pass
+
+
+func _on_stage_exchange_completed(stage_idx: int, boarded: int, alighted: int, fares_collected: int) -> void:
+	var stage_label := STAGE_NAMES[stage_idx] if (stage_idx >= 0 and stage_idx < STAGE_NAMES.size()) else get_active_stage_name()
+	if boarded > 0:
+		fare_collected.emit(fares_collected, boarded)
+		status_message.emit("Boarded %d pax (+%d KES) at %s" % [boarded, fares_collected, stage_label])
+	elif alighted > 0:
+		status_message.emit("%d commuters alighted safely at %s" % [alighted, stage_label])
 
 	active_stage_index += 1
 	if active_stage_index >= STAGE_NAMES.size():
 		active_stage_index = 0
 		completed_loops += 1
-		_reset_all_stages_pax()
 
 	_update_stage_visuals()
 	stage_changed.emit(active_stage_index, get_active_stage_name())
-
-
-func _kill_stage_pax_tweens(entry: Dictionary) -> void:
-	var tweens: Array = entry.get("pax_tweens", [])
-	for tw in tweens:
-		if tw is Tween and (tw as Tween).is_valid():
-			(tw as Tween).kill()
-	tweens.clear()
-
-
-func _tween_stage_pax_to_bus(entry: Dictionary) -> void:
-	if str(entry.get("pax_state", "home")) != "home" or _bus == null or not is_instance_valid(_bus):
-		return
-	entry["pax_state"] = "boarding"
-	_kill_stage_pax_tweens(entry)
-	var door_target := _bus.global_transform * Vector3(1.6, 0.0, 2.3)
-	var pax_list: Array = entry.get("pax", [])
-	var tweens: Array = entry.get("pax_tweens", [])
-	for idx in range(pax_list.size()):
-		var fig := pax_list[idx]["node"] as Node3D
-		if fig == null or not is_instance_valid(fig) or not fig.visible:
-			continue
-		var tw := create_tween()
-		tw.tween_interval(float(idx) * 0.14)
-		tw.tween_property(fig, "global_position", door_target, 2.2)
-		tweens.append(tw)
-
-
-func _reset_stage_pax_home(entry: Dictionary) -> void:
-	if str(entry.get("pax_state", "home")) != "boarding":
-		return
-	entry["pax_state"] = "home"
-	_kill_stage_pax_tweens(entry)
-	var pax_list: Array = entry.get("pax", [])
-	var tweens: Array = entry.get("pax_tweens", [])
-	for p_item in pax_list:
-		var fig := p_item["node"] as Node3D
-		var home_pos: Vector3 = p_item["home"]
-		if fig == null or not is_instance_valid(fig):
-			continue
-		var tw := create_tween()
-		tw.tween_property(fig, "global_position", home_pos, 0.6)
-		tweens.append(tw)
-
-
-func _hide_stage_pax(entry: Dictionary) -> void:
-	entry["pax_state"] = "boarded"
-	_kill_stage_pax_tweens(entry)
-	var pax_list: Array = entry.get("pax", [])
-	for p_item in pax_list:
-		var fig := p_item["node"] as Node3D
-		if fig != null and is_instance_valid(fig):
-			fig.visible = false
-
-
-func _reset_all_stages_pax() -> void:
-	for entry in _stage_entries:
-		entry["pax_state"] = "home"
-		_kill_stage_pax_tweens(entry)
-		var pax_list: Array = entry.get("pax", [])
-		for p_item in pax_list:
-			var fig := p_item["node"] as Node3D
-			var home_pos: Vector3 = p_item["home"]
-			if fig != null and is_instance_valid(fig):
-				fig.position = home_pos
-				fig.visible = true
 
 
 func _update_stage_visuals() -> void:
@@ -1706,9 +1724,11 @@ func _process_intersections(delta: float) -> void:
 
 func _process_fuel_bay(delta: float) -> void:
 	if _fuel_bay_area == null:
+		in_fuel_bay = false
 		return
 	var bay_pos := _fuel_bay_area.global_position
-	if not _is_bus_in_area(_fuel_bay_area, bay_pos, 7.0):
+	in_fuel_bay = _is_bus_in_area(_fuel_bay_area, bay_pos, 7.0)
+	if not in_fuel_bay:
 		return
 
 	var speed := float(_bus.get("speed_kmh")) if "speed_kmh" in _bus else 0.0
@@ -1764,6 +1784,41 @@ func get_road_width() -> float:
 
 func get_map_bounds() -> Rect2:
 	return _map_bounds
+
+
+func get_boarding_phase() -> String:
+	if _passenger_system != null and _passenger_system.has_method("get_exchange_status"):
+		var ex: Dictionary = _passenger_system.get_exchange_status()
+		return str(ex.get("phase", "idle"))
+	return "idle"
+
+
+func get_boarding_progress() -> float:
+	if _passenger_system != null and _passenger_system.has_method("get_exchange_status"):
+		var ex: Dictionary = _passenger_system.get_exchange_status()
+		return float(ex.get("progress", 0.0))
+	return 0.0
+
+
+func get_waiting_at_active_stage() -> int:
+	if _passenger_system != null and _passenger_system.has_method("get_waiting_count_at_stage"):
+		return int(_passenger_system.get_waiting_count_at_stage(active_stage_index))
+	return 0
+
+
+func get_cabin_load() -> Dictionary:
+	if _passenger_system != null and _passenger_system.has_method("get_cabin_load_state"):
+		return _passenger_system.get_cabin_load_state(active_stage_index, comfort_rating, _bus)
+	return {
+		"seated_count": 0,
+		"standing_count": 0,
+		"total_onboard": 0,
+		"seat_capacity": 26,
+		"standing_capacity": 14,
+		"capacity": 40,
+		"next_stop_alighting": 0,
+		"comfort_rating": comfort_rating,
+	}
 
 
 func end_shift() -> Dictionary:

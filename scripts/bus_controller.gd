@@ -2,6 +2,7 @@ extends VehicleBody3D
 
 signal doors_toggled(open: bool)
 signal horn_pressed
+signal camera_changed(mode: String)
 
 # Public contract properties (docs/interfaces.md)
 var speed_kmh: float = 0.0
@@ -14,6 +15,20 @@ var max_passengers: int = 40
 var lights_on: bool = false
 var current_rpm: float = 650.0
 
+# Extended cabin & telemetry contract properties
+var camera_mode: String = "chase" # "chase" | "cockpit" | "passenger"
+var door_anim_progress: float = 0.0 # 0.0 closed .. 1.0 open
+var longitudinal_accel_mps2: float = 0.0
+var throttle_level: float = 0.0
+var seat_capacity: int = 26
+var standing_capacity: int = 14
+var seated_count: int = 0
+var standing_count: int = 0
+var next_stop_alighting: int = 0
+var comfort_rating: float = 100.0
+var cabin_passengers_root: Node3D = null
+var menu_mode: bool = false
+
 # Tuned physics constants for 12,000 kg bus
 const DRIVE_ENGINE_FORCE: float = 12000.0
 const REVERSE_ENGINE_FORCE: float = 7000.0
@@ -24,7 +39,7 @@ const COAST_BRAKE_FORCE: float = 12.0
 const MAX_FORWARD_KMH: float = 88.0
 const MAX_REVERSE_KMH: float = 24.0
 const LIMP_SPEED_KMH: float = 15.0
-const FUEL_BURN_PER_SEC_FULL_THROTTLE: float = 0.20 # 6x longer realistic diesel economy
+const FUEL_BURN_PER_SEC_FULL_THROTTLE: float = 0.20
 const FUEL_BURN_IDLE_PER_SEC: float = 0.012
 const STEER_SPEED_RAD: float = 1.8
 
@@ -36,6 +51,7 @@ const FRONT_DOOR_CLOSED_Z: float = 2.85
 const FRONT_DOOR_OPEN_Z: float = 1.82
 const REAR_DOOR_CLOSED_Z: float = -1.25
 const REAR_DOOR_OPEN_Z: float = -2.28
+const CABIN_FLOOR_Y: float = 1.04
 
 # Chase camera offsets relative to bus (+Z forward)
 const CHASE_CAM_BACK_DIST: float = 10.8
@@ -43,13 +59,12 @@ const CHASE_CAM_HEIGHT: float = 4.5
 const CHASE_CAM_LOOK_AHEAD: float = 4.2
 const CHASE_CAM_LOOK_HEIGHT: float = 1.6
 
-# Measured via tests/measure_assets.gd:
-# wheel-truck.glb: size=(0.35, 0.60, 0.60), min_y=-0.30, center=(0, 0) -> diameter=0.60, axle=X
 const WHEEL_GLB_PATH: String = "res://assets/kenney/car_kit/wheel-truck.glb"
 const WHEEL_GLB_FALLBACK: String = "res://assets/kenney/car_kit/wheel-default.glb"
 const WHEEL_GLB_DIAMETER: float = 0.60
 const BASE_FOV: float = 65.0
 const MAX_FOV: float = 76.0
+const INTERIOR_FOV: float = 72.0
 const STEER_WHEEL_POS: Vector3 = Vector3(-0.68, 2.02, 4.25)
 
 # Real MAN SG 220 OGG audio paths (with WAV fallbacks)
@@ -77,13 +92,13 @@ const FALLBACK_CITY_AMBIENCE: String = "res://assets/audio/city_ambience.wav"
 @onready var taillight_left: MeshInstance3D = get_node_or_null("Body/TaillightLeft")
 @onready var chase_camera: Camera3D = get_node_or_null("ChaseCamera")
 @onready var cockpit_camera: Camera3D = get_node_or_null("CockpitCamera")
+@onready var passenger_camera: Camera3D = get_node_or_null("PassengerCamera")
 
 var _door_tween: Tween = null
 var _ambience_tween: Tween = null
-var _using_cockpit_cam: bool = false
 var _horn_timer: float = 0.0
-var _throttle_level: float = 0.0
 var _prev_throttle_input: float = 0.0
+var _prev_forward_speed_mps: float = 0.0
 var _is_braking: bool = false
 var _headlight_mat: StandardMaterial3D = null
 var _taillight_mat: StandardMaterial3D = null
@@ -92,6 +107,10 @@ var _blob_shadow: MeshInstance3D = null
 var _steering_wheel_spinner: Node3D = null
 var _steering_wheel_angle: float = 0.0
 var _vib_time: float = 0.0
+
+var _seat_slots: Array[Dictionary] = []
+var _stand_slots: Array[Dictionary] = []
+var _cabin_waypoints: Dictionary = {}
 
 var _engine_lpf: AudioEffectLowPassFilter = null
 var _engine_idle_player: AudioStreamPlayer = null
@@ -113,7 +132,10 @@ var _lpf_cutoff_smooth: float = 1200.0
 
 
 func _ready() -> void:
-	if not is_in_group("player_bus"):
+	if menu_mode:
+		if is_in_group("player_bus"):
+			remove_from_group("player_bus")
+	elif not is_in_group("player_bus"):
 		add_to_group("player_bus")
 
 	mass = 12000.0
@@ -132,39 +154,52 @@ func _ready() -> void:
 	_setup_kenney_wheels()
 	_setup_steering_wheel()
 	_setup_bus_details()
+	_setup_cabin_interior()
 	_setup_audio_rig()
 
-	if chase_camera != null:
-		chase_camera.top_level = true
-		chase_camera.fov = BASE_FOV
-		chase_camera.current = true
-		_snap_chase_camera()
-	if cockpit_camera != null:
-		cockpit_camera.fov = BASE_FOV
-		cockpit_camera.current = false
+	_apply_active_camera()
 
 
 func _process(delta: float) -> void:
-	_handle_discrete_inputs()
+	if not menu_mode:
+		_handle_discrete_inputs()
 	if _horn_timer > 0.0:
 		_horn_timer = maxf(0.0, _horn_timer - delta)
 	_vib_time += delta
-	_update_chase_camera(delta)
-	_update_camera_juice(delta)
+	if not menu_mode:
+		_update_chase_camera(delta)
+		_update_camera_juice(delta)
 	_update_blob_shadow()
 	_update_steering_wheel(delta)
 	_update_horn_audio()
 
 
 func _physics_process(delta: float) -> void:
+	var target_door_prog: float = 1.0 if doors_open else 0.0
+	door_anim_progress = move_toward(door_anim_progress, target_door_prog, delta / 0.45)
+
+	if menu_mode:
+		engine_force = 0.0
+		brake = HANDBRAKE_FORCE
+		speed_kmh = 0.0
+		throttle_level = 0.0
+		longitudinal_accel_mps2 = 0.0
+		_prev_forward_speed_mps = 0.0
+		current_rpm = IDLE_RPM
+		return
+
 	var throttle_input: float = _get_action_strength(&"throttle")
 	var brake_input: float = _get_action_strength(&"brake_reverse")
 	var steer_input: float = _get_action_strength(&"steer_left") - _get_action_strength(&"steer_right")
 
 	var forward_dir: Vector3 = global_basis.z
 	var forward_speed_mps: float = linear_velocity.dot(forward_dir)
+	var raw_accel: float = (forward_speed_mps - _prev_forward_speed_mps) / maxf(delta, 0.001)
+	longitudinal_accel_mps2 = lerpf(longitudinal_accel_mps2, clampf(raw_accel, -25.0, 25.0), 1.0 - exp(-10.0 * delta))
+	_prev_forward_speed_mps = forward_speed_mps
+
 	speed_kmh = linear_velocity.length() * 3.6
-	_throttle_level = throttle_input
+	throttle_level = throttle_input
 
 	if _air_brake_cooldown > 0.0:
 		_air_brake_cooldown = maxf(0.0, _air_brake_cooldown - delta)
@@ -189,7 +224,6 @@ func _physics_process(delta: float) -> void:
 		_is_braking = true
 	elif brake_input > 0.05:
 		if forward_speed_mps > 0.8 or (gear == "D" and forward_speed_mps > 0.35):
-			# Air-brake stopping while moving forward
 			applied_engine = 0.0
 			applied_brake = MAX_BRAKE_FORCE * brake_input
 			_is_braking = true
@@ -207,19 +241,16 @@ func _physics_process(delta: float) -> void:
 				applied_brake = 0.0
 	elif throttle_input > 0.05:
 		if gear == "R" and forward_speed_mps < -0.8:
-			# Brake to a stop before engaging forward gear
 			applied_engine = 0.0
 			applied_brake = MAX_BRAKE_FORCE * throttle_input
 			_is_braking = true
 		else:
 			if doors_open:
-				# Doors open blocks forward motion; allows free revving
 				applied_engine = 0.0
 				applied_brake = COAST_BRAKE_FORCE
 			else:
 				gear = "D"
 				if fuel_percent <= 0.0:
-					# Out of diesel: limp speed cap at 15 km/h
 					if speed_kmh < LIMP_SPEED_KMH:
 						applied_engine = LIMP_ENGINE_FORCE * throttle_input
 					else:
@@ -246,11 +277,30 @@ func _physics_process(delta: float) -> void:
 
 	_update_rpm_and_engine_audio(delta, throttle_input)
 
-	# Realistic diesel fuel consumption scaled by RPM load (6x longer tank range)
 	var load_factor: float = clampf((current_rpm - IDLE_RPM) / (MAX_RPM - IDLE_RPM), 0.15, 1.0)
 	var active_throttle: float = throttle_input if fuel_percent > 0.0 else 0.0
 	fuel_percent = maxf(0.0, fuel_percent - (FUEL_BURN_IDLE_PER_SEC + FUEL_BURN_PER_SEC_FULL_THROTTLE * active_throttle * load_factor) * delta)
 	_prev_throttle_input = throttle_input
+
+
+func set_menu_mode(enabled: bool) -> void:
+	menu_mode = enabled
+	if enabled:
+		if is_in_group("player_bus"):
+			remove_from_group("player_bus")
+		if chase_camera != null:
+			chase_camera.current = false
+		if cockpit_camera != null:
+			cockpit_camera.current = false
+		if passenger_camera != null:
+			passenger_camera.current = false
+		for p: AudioStreamPlayer in [_engine_idle_player, _engine_cruise_player, _engine_rev_player, _ambience_player]:
+			if p != null and p.playing:
+				p.stop()
+	else:
+		if not is_in_group("player_bus"):
+			add_to_group("player_bus")
+		_apply_active_camera()
 
 
 func refuel(amount_percent: float) -> float:
@@ -272,6 +322,16 @@ func set_lights_enabled(on: bool) -> void:
 		_headlight_mat.emission = Color(1.0, 0.96, 0.82)
 		_headlight_mat.emission_energy_multiplier = 3.5 if on else 0.0
 	_update_taillight_visuals(_is_braking or handbrake_on)
+
+
+func toggle_lights() -> void:
+	set_lights_enabled(not lights_on)
+
+
+func toggle_handbrake() -> void:
+	handbrake_on = not handbrake_on
+	if handbrake_on:
+		_play_air_brake()
 
 
 func toggle_doors() -> void:
@@ -302,27 +362,78 @@ func toggle_doors() -> void:
 		_door_tween.tween_property(rear_door, "position:z", target_rear_z, 0.45).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
+func cycle_camera() -> String:
+	var order: Array[String] = ["chase", "cockpit", "passenger"]
+	var idx := order.find(camera_mode)
+	camera_mode = order[(idx + 1) % order.size()]
+	_apply_active_camera()
+	camera_changed.emit(camera_mode)
+	return camera_mode
+
+
+func _apply_active_camera() -> void:
+	if menu_mode:
+		return
+	match camera_mode:
+		"cockpit":
+			if cockpit_camera != null:
+				cockpit_camera.fov = INTERIOR_FOV
+				cockpit_camera.current = true
+			if chase_camera != null:
+				chase_camera.current = false
+			if passenger_camera != null:
+				passenger_camera.current = false
+		"passenger":
+			if passenger_camera != null:
+				passenger_camera.fov = INTERIOR_FOV
+				passenger_camera.current = true
+			if chase_camera != null:
+				chase_camera.current = false
+			if cockpit_camera != null:
+				cockpit_camera.current = false
+		_:
+			camera_mode = "chase"
+			if chase_camera != null:
+				chase_camera.top_level = true
+				chase_camera.fov = BASE_FOV
+				_snap_chase_camera()
+				chase_camera.current = true
+			if cockpit_camera != null:
+				cockpit_camera.current = false
+			if passenger_camera != null:
+				passenger_camera.current = false
+
+
+func get_auto_gear_label() -> String:
+	if gear == "D":
+		return "D%d" % _auto_gear
+	return gear
+
+
+func get_cabin_seat_anchors() -> Array[Dictionary]:
+	return _seat_slots
+
+
+func get_cabin_stand_anchors() -> Array[Dictionary]:
+	return _stand_slots
+
+
+func get_cabin_waypoints() -> Dictionary:
+	return _cabin_waypoints
+
+
 func _handle_discrete_inputs() -> void:
 	if _is_action_just_pressed(&"handbrake"):
-		handbrake_on = not handbrake_on
-		if handbrake_on:
-			_play_air_brake()
+		toggle_handbrake()
 
 	if _is_action_just_pressed(&"toggle_doors"):
 		toggle_doors()
 
 	if _is_action_just_pressed(&"switch_camera"):
-		_using_cockpit_cam = not _using_cockpit_cam
-		if _using_cockpit_cam and cockpit_camera != null:
-			cockpit_camera.current = true
-			if chase_camera != null:
-				chase_camera.current = false
-		else:
-			if chase_camera != null:
-				_snap_chase_camera()
-				chase_camera.current = true
-			if cockpit_camera != null:
-				cockpit_camera.current = false
+		cycle_camera()
+
+	if _is_action_just_pressed(&"toggle_lights"):
+		toggle_lights()
 
 	if _is_action_just_pressed(&"horn"):
 		_horn_timer = 0.22
@@ -510,7 +621,6 @@ func _setup_bus_details() -> void:
 	mirror_glass_mat.metallic = 0.92
 	mirror_glass_mat.roughness = 0.05
 
-	# Side-view mirrors on front left (+X) and right (-X) pillars
 	for side_cfg in [
 		{"name": "SideMirrorLeft", "x": 1.32, "arm_x": 1.24},
 		{"name": "SideMirrorRight", "x": -1.32, "arm_x": -1.24},
@@ -543,7 +653,6 @@ func _setup_bus_details() -> void:
 		glass.position = Vector3(float(side_cfg["x"]), 2.30, 4.63)
 		mirror_root.add_child(glass)
 
-	# Roof AC Unit + twin dark vent grilles
 	var ac_unit := Node3D.new()
 	ac_unit.name = "RoofACUnit"
 	ac_unit.position = Vector3(0.0, 3.31, 0.4)
@@ -565,7 +674,6 @@ func _setup_bus_details() -> void:
 		grille.position = Vector3(0.0, 0.14, gz)
 		ac_unit.add_child(grille)
 
-	# Wheel-arch fender trims above all 4 wheel wells
 	var arch_top_box := BoxMesh.new()
 	arch_top_box.size = Vector3(0.14, 0.10, 1.12)
 	var arch_leg_box := BoxMesh.new()
@@ -592,6 +700,217 @@ func _setup_bus_details() -> void:
 			leg.material_override = trim_mat
 			leg.position = Vector3(0.0, -0.22, lz)
 			arch.add_child(leg)
+
+
+func _setup_cabin_interior() -> void:
+	var body := get_node_or_null("Body") as Node3D
+	if body == null:
+		body = self
+
+	cabin_passengers_root = Node3D.new()
+	cabin_passengers_root.name = "BusCabinPassengers"
+	body.add_child(cabin_passengers_root)
+
+	# Build batched interior meshes (floor, vinyl seats, chrome rails/poles, steel dashboard/frames)
+	var floor_mat := StandardMaterial3D.new()
+	floor_mat.albedo_color = Color(0.38, 0.25, 0.15)
+	floor_mat.roughness = 0.82
+
+	var vinyl_mat := StandardMaterial3D.new()
+	vinyl_mat.albedo_color = Color(0.12, 0.36, 0.24)
+	vinyl_mat.roughness = 0.55
+
+	var chrome_mat := StandardMaterial3D.new()
+	chrome_mat.albedo_color = Color(0.84, 0.87, 0.90)
+	chrome_mat.metallic = 0.85
+	chrome_mat.roughness = 0.22
+
+	var steel_mat := StandardMaterial3D.new()
+	steel_mat.albedo_color = Color(0.14, 0.16, 0.19)
+	steel_mat.roughness = 0.68
+	steel_mat.metallic = 0.20
+
+	var floor_mi := MeshInstance3D.new()
+	floor_mi.name = "CabinWoodFloor"
+	var floor_box := BoxMesh.new()
+	floor_box.size = Vector3(2.18, 0.05, 9.36)
+	floor_mi.mesh = floor_box
+	floor_mi.material_override = floor_mat
+	floor_mi.position = Vector3(0.0, 1.015, -0.02)
+	body.add_child(floor_mi)
+
+	var vinyl_st := SurfaceTool.new()
+	vinyl_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var chrome_st := SurfaceTool.new()
+	chrome_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var steel_st := SurfaceTool.new()
+	steel_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# RHD Driver dashboard & engine console (stay below y = 1.90 so CockpitCamera has clear view)
+	_append_box(steel_st, Vector3(0.0, 1.38, 4.42), Vector3(2.14, 0.68, 0.56))
+	_append_box(steel_st, Vector3(-0.68, 1.80, 4.46), Vector3(0.76, 0.18, 0.32))
+	_append_box(steel_st, Vector3(-0.68, 1.24, 3.55), Vector3(0.36, 0.40, 0.36))
+	_append_box(vinyl_st, Vector3(-0.68, 1.50, 3.55), Vector3(0.52, 0.12, 0.50))
+	_append_box(vinyl_st, Vector3(-0.68, 1.84, 3.31), Vector3(0.52, 0.60, 0.11))
+
+	# Overhead longitudinal chrome grab rails & vertical stanchions
+	for rx: float in [-0.42, 0.42]:
+		_append_box(chrome_st, Vector3(rx, 2.74, -0.3), Vector3(0.035, 0.035, 7.2))
+		for sz: float in [-3.4, -1.4, 0.6, 2.6]:
+			_append_box(chrome_st, Vector3(rx, 2.86, sz), Vector3(0.03, 0.24, 0.03))
+	for pole_pt: Vector2 in [
+		Vector2(0.42, 2.15),
+		Vector2(0.42, 0.55),
+		Vector2(0.42, -1.85),
+		Vector2(-0.42, 2.15),
+		Vector2(-0.42, -1.10),
+		Vector2(0.0, -3.75),
+	]:
+		_append_box(chrome_st, Vector3(pole_pt.x, 1.98, pole_pt.y), Vector3(0.038, 1.88, 0.038))
+
+	# Bench seats: 7 driver side (-X), 4 curb side (+X, leaving door stepwells clear), 1 rear 4-seater
+	var driver_bench_zs: Array[float] = [2.35, 1.45, 0.55, -0.35, -1.25, -2.15, -3.05]
+	for sz in driver_bench_zs:
+		_add_bench_to_builders(vinyl_st, chrome_st, steel_st, Vector3(-0.74, CABIN_FLOOR_Y, sz), 0.76)
+
+	var curb_bench_zs: Array[float] = [1.45, 0.55, -0.25, -2.55]
+	for sz in curb_bench_zs:
+		_add_bench_to_builders(vinyl_st, chrome_st, steel_st, Vector3(0.74, CABIN_FLOOR_Y, sz), 0.76)
+
+	_add_bench_to_builders(vinyl_st, chrome_st, steel_st, Vector3(0.0, CABIN_FLOOR_Y, -4.15), 2.08)
+
+	_commit_interior_mesh(body, vinyl_st, "CabinSeatsVinyl", vinyl_mat)
+	_commit_interior_mesh(body, chrome_st, "CabinChromeRails", chrome_mat)
+	_commit_interior_mesh(body, steel_st, "CabinSteelFrames", steel_mat)
+
+	# 26 Seated anchors (window seats first for strong exterior silhouette, then aisle seats, then rear bench)
+	_seat_slots.clear()
+	var window_pairs: Array[Vector2] = [
+		Vector2(0.90, 1.45),
+		Vector2(-0.90, 2.35),
+		Vector2(0.90, 0.55),
+		Vector2(-0.90, 1.45),
+		Vector2(0.90, -0.25),
+		Vector2(-0.90, 0.55),
+		Vector2(0.90, -2.55),
+		Vector2(-0.90, -0.35),
+		Vector2(-0.90, -1.25),
+		Vector2(-0.90, -2.15),
+		Vector2(-0.90, -3.05),
+	]
+	for wp in window_pairs:
+		_seat_slots.append({"pos": Vector3(wp.x, CABIN_FLOOR_Y, wp.y + 0.04), "yaw": 0.0, "window": true})
+
+	var aisle_pairs: Array[Vector2] = [
+		Vector2(0.54, 1.45),
+		Vector2(-0.54, 2.35),
+		Vector2(0.54, 0.55),
+		Vector2(-0.54, 1.45),
+		Vector2(0.54, -0.25),
+		Vector2(-0.54, 0.55),
+		Vector2(0.54, -2.55),
+		Vector2(-0.54, -0.35),
+		Vector2(-0.54, -1.25),
+		Vector2(-0.54, -2.15),
+		Vector2(-0.54, -3.05),
+	]
+	for ap in aisle_pairs:
+		_seat_slots.append({"pos": Vector3(ap.x, CABIN_FLOOR_Y, ap.y + 0.04), "yaw": 0.0, "window": false})
+
+	for rx: float in [0.78, -0.78, 0.26, -0.26]:
+		_seat_slots.append({"pos": Vector3(rx, CABIN_FLOOR_Y, -4.11), "yaw": 0.0, "window": absf(rx) > 0.5})
+
+	# 14 Standing grab-pole aisle slots (front-to-back so PassengerCamera stays clear until high occupancy)
+	_stand_slots = [
+		{"pos": Vector3(0.24, CABIN_FLOOR_Y, 2.05), "yaw": -0.45, "grab_hand": "right"},
+		{"pos": Vector3(-0.15, CABIN_FLOOR_Y, 1.85), "yaw": 0.35, "grab_hand": "left"},
+		{"pos": Vector3(0.22, CABIN_FLOOR_Y, 1.35), "yaw": -0.50, "grab_hand": "right"},
+		{"pos": Vector3(-0.16, CABIN_FLOOR_Y, 0.95), "yaw": 0.42, "grab_hand": "left"},
+		{"pos": Vector3(0.16, CABIN_FLOOR_Y, 0.45), "yaw": -0.32, "grab_hand": "right"},
+		{"pos": Vector3(-0.16, CABIN_FLOOR_Y, 0.05), "yaw": 0.48, "grab_hand": "left"},
+		{"pos": Vector3(0.15, CABIN_FLOOR_Y, -0.45), "yaw": -0.40, "grab_hand": "right"},
+		{"pos": Vector3(-0.15, CABIN_FLOOR_Y, -0.90), "yaw": 0.36, "grab_hand": "left"},
+		{"pos": Vector3(0.16, CABIN_FLOOR_Y, -1.45), "yaw": -0.44, "grab_hand": "right"},
+		{"pos": Vector3(-0.16, CABIN_FLOOR_Y, -1.90), "yaw": 0.40, "grab_hand": "left"},
+		{"pos": Vector3(0.22, CABIN_FLOOR_Y, -2.35), "yaw": -0.38, "grab_hand": "right"},
+		{"pos": Vector3(-0.20, CABIN_FLOOR_Y, -2.95), "yaw": 0.40, "grab_hand": "left"},
+		{"pos": Vector3(0.18, CABIN_FLOOR_Y, -3.35), "yaw": -0.35, "grab_hand": "right"},
+		{"pos": Vector3(-0.14, CABIN_FLOOR_Y, -3.65), "yaw": 0.30, "grab_hand": "left"},
+	]
+
+	_cabin_waypoints = {
+		"front_curb_outside": Vector3(2.05, 0.0, FRONT_DOOR_CLOSED_Z),
+		"front_door_threshold": Vector3(1.12, 0.54, FRONT_DOOR_CLOSED_Z),
+		"front_aisle_entry": Vector3(0.06, CABIN_FLOOR_Y, FRONT_DOOR_CLOSED_Z),
+		"rear_aisle_exit": Vector3(0.06, CABIN_FLOOR_Y, REAR_DOOR_CLOSED_Z),
+		"rear_door_threshold": Vector3(1.12, 0.54, REAR_DOOR_CLOSED_Z),
+		"rear_curb_outside": Vector3(2.05, 0.0, REAR_DOOR_CLOSED_Z),
+	}
+
+
+func _add_bench_to_builders(vinyl_st: SurfaceTool, chrome_st: SurfaceTool, steel_st: SurfaceTool, base_pos: Vector3, width: float) -> void:
+	# Seat cushion + backrest
+	_append_box(vinyl_st, base_pos + Vector3(0.0, 0.40, 0.04), Vector3(width, 0.11, 0.44))
+	_append_box(vinyl_st, base_pos + Vector3(0.0, 0.72, -0.17), Vector3(width, 0.54, 0.09))
+	# Chrome top grab bar
+	_append_box(chrome_st, base_pos + Vector3(0.0, 1.02, -0.17), Vector3(width + 0.02, 0.032, 0.032))
+	# Seat support legs
+	_append_box(steel_st, base_pos + Vector3(-width * 0.40, 0.19, 0.16), Vector3(0.035, 0.38, 0.035))
+	_append_box(steel_st, base_pos + Vector3(width * 0.40, 0.19, 0.16), Vector3(0.035, 0.38, 0.035))
+	_append_box(steel_st, base_pos + Vector3(-width * 0.40, 0.19, -0.14), Vector3(0.035, 0.38, 0.035))
+	_append_box(steel_st, base_pos + Vector3(width * 0.40, 0.19, -0.14), Vector3(0.035, 0.38, 0.035))
+
+
+func _append_box(st: SurfaceTool, center: Vector3, sz: Vector3) -> void:
+	var hx := sz.x * 0.5
+	var hy := sz.y * 0.5
+	var hz := sz.z * 0.5
+	var p000 := center + Vector3(-hx, -hy, -hz)
+	var p001 := center + Vector3(-hx, -hy, hz)
+	var p010 := center + Vector3(-hx, hy, -hz)
+	var p011 := center + Vector3(-hx, hy, hz)
+	var p100 := center + Vector3(hx, -hy, -hz)
+	var p101 := center + Vector3(hx, -hy, hz)
+	var p110 := center + Vector3(hx, hy, -hz)
+	var p111 := center + Vector3(hx, hy, hz)
+
+	# +Y top
+	_append_quad(st, p010, p110, p111, p011, Vector3.UP)
+	# -Y bottom
+	_append_quad(st, p001, p101, p100, p000, Vector3.DOWN)
+	# +Z front
+	_append_quad(st, p011, p111, p101, p001, Vector3.BACK)
+	# -Z back
+	_append_quad(st, p110, p010, p000, p100, Vector3.FORWARD)
+	# +X left
+	_append_quad(st, p111, p110, p100, p101, Vector3.RIGHT)
+	# -X right
+	_append_quad(st, p010, p011, p001, p000, Vector3.LEFT)
+
+
+func _append_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3) -> void:
+	st.set_normal(normal)
+	st.add_vertex(a)
+	st.set_normal(normal)
+	st.add_vertex(b)
+	st.set_normal(normal)
+	st.add_vertex(c)
+
+	st.set_normal(normal)
+	st.add_vertex(a)
+	st.set_normal(normal)
+	st.add_vertex(c)
+	st.set_normal(normal)
+	st.add_vertex(d)
+
+
+func _commit_interior_mesh(parent_node: Node3D, st: SurfaceTool, node_name: String, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	mi.name = node_name
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent_node.add_child(mi)
 
 
 func _ensure_engine_audio_bus() -> void:
@@ -622,14 +941,15 @@ func _ensure_engine_audio_bus() -> void:
 
 func _setup_audio_rig() -> void:
 	_ensure_engine_audio_bus()
-	_engine_idle_player = _make_audio_player("EngineIdleAudio", AUDIO_ENGINE_IDLE, FALLBACK_ENGINE_IDLE, -4.0, true, true, "Engine")
-	_engine_cruise_player = _make_audio_player("EngineCruiseAudio", AUDIO_ENGINE_CRUISE, FALLBACK_ENGINE_REV, -28.0, true, true, "Engine")
-	_engine_rev_player = _make_audio_player("EngineRevAudio", AUDIO_ENGINE_REV_HIGH, FALLBACK_ENGINE_REV, -34.0, true, true, "Engine")
+	var auto_loop: bool = not menu_mode
+	_engine_idle_player = _make_audio_player("EngineIdleAudio", AUDIO_ENGINE_IDLE, FALLBACK_ENGINE_IDLE, -4.0, true, auto_loop, "Engine")
+	_engine_cruise_player = _make_audio_player("EngineCruiseAudio", AUDIO_ENGINE_CRUISE, FALLBACK_ENGINE_REV, -28.0, true, auto_loop, "Engine")
+	_engine_rev_player = _make_audio_player("EngineRevAudio", AUDIO_ENGINE_REV_HIGH, FALLBACK_ENGINE_REV, -34.0, true, auto_loop, "Engine")
 	_engine_blip_player = _make_audio_player("EngineBlipAudio", AUDIO_ENGINE_BLIP, "", -2.0, false, false, "Engine")
 	_air_brake_player = _make_audio_player("AirBrakeAudio", AUDIO_AIR_BRAKE, FALLBACK_AIR_BRAKE, -4.0, false, false, "Master")
 	_door_hiss_player = _make_audio_player("DoorHissAudio", AUDIO_DOOR_HISS, FALLBACK_DOOR_HISS, -4.0, false, false, "Master")
 	_horn_player = _make_audio_player("HornAudio", AUDIO_HORN, FALLBACK_HORN, -3.0, false, false, "Master")
-	_ambience_player = _make_audio_player("CityAmbienceAudio", AUDIO_CITY_AMBIENCE, FALLBACK_CITY_AMBIENCE, -18.0, true, true, "Master")
+	_ambience_player = _make_audio_player("CityAmbienceAudio", AUDIO_CITY_AMBIENCE, FALLBACK_CITY_AMBIENCE, -18.0, true, auto_loop, "Master")
 
 
 func _make_audio_player(node_name: String, res_path: String, fallback_path: String, db: float, loop_enabled: bool, autoplay: bool, bus_name: String) -> AudioStreamPlayer:
@@ -660,14 +980,13 @@ func _make_audio_player(node_name: String, res_path: String, fallback_path: Stri
 
 
 func _update_rpm_and_engine_audio(delta: float, throttle_input: float) -> void:
-	# Trigger punchy exhaust bark blip on sudden pedal stomp
 	if throttle_input > 0.65 and _prev_throttle_input < 0.2 and _blip_cooldown <= 0.0:
 		_blip_cooldown = 0.6
 		if _engine_blip_player != null and _engine_blip_player.stream != null:
 			_engine_blip_player.pitch_scale = lerpf(0.92, 1.16, clampf((current_rpm - IDLE_RPM) / (MAX_RPM - IDLE_RPM), 0.0, 1.0))
 			_engine_blip_player.play()
 
-	var free_revving: bool = (gear == "N") or handbrake_on or doors_open
+	var free_revving: bool = (gear == "N") or handbrake_on or doors_open or menu_mode
 	var target_rpm: float = IDLE_RPM
 
 	if free_revving:
@@ -675,7 +994,6 @@ func _update_rpm_and_engine_audio(delta: float, throttle_input: float) -> void:
 		if throttle_input > 0.05:
 			var raw_target: float = lerpf(IDLE_RPM, MAX_RPM, throttle_input)
 			if current_rpm > MAX_RPM - 120.0 and throttle_input > 0.75:
-				# Diesel governor bounce at redline
 				raw_target = (MAX_RPM - 40.0) + sin(_governor_phase * 24.0) * 48.0
 			target_rpm = raw_target
 		else:
@@ -683,7 +1001,6 @@ func _update_rpm_and_engine_audio(delta: float, throttle_input: float) -> void:
 		var rev_rate: float = 5.5 if target_rpm > current_rpm else 3.2
 		current_rpm = lerpf(current_rpm, target_rpm, 1.0 - exp(-rev_rate * delta))
 	else:
-		# 4-speed automatic gear shifting with hysteresis
 		var prev_gear := _auto_gear
 		if _auto_gear == 1 and speed_kmh > 18.0:
 			_auto_gear = 2
@@ -714,14 +1031,12 @@ func _update_rpm_and_engine_audio(delta: float, throttle_input: float) -> void:
 
 	current_rpm = clampf(current_rpm, IDLE_RPM, MAX_RPM)
 
-	# Modulate Engine bus Low-Pass Filter cutoff by throttle load (850 Hz coast -> 6500 Hz full throttle)
 	var load_val: float = clampf(throttle_input * 0.85 + ((current_rpm - IDLE_RPM) / (MAX_RPM - IDLE_RPM)) * 0.25, 0.0, 1.0)
 	var target_cutoff: float = lerpf(850.0, 6500.0, load_val)
 	_lpf_cutoff_smooth = lerpf(_lpf_cutoff_smooth, target_cutoff, 1.0 - exp(-10.0 * delta))
 	if _engine_lpf != null:
 		_engine_lpf.cutoff_hz = _lpf_cutoff_smooth
 
-	# 3-band crossfade across Idle (650-1150), Cruise (950-1750), RevHigh (1450-2250)
 	var w_idle: float = clampf(1.0 - (current_rpm - 720.0) / 480.0, 0.0, 1.0)
 	var w_cruise_in: float = clampf((current_rpm - 880.0) / 360.0, 0.0, 1.0)
 	var w_cruise_out: float = clampf(1.0 - (current_rpm - 1480.0) / 420.0, 0.0, 1.0)
@@ -765,7 +1080,7 @@ func _play_air_brake() -> void:
 func _update_horn_audio() -> void:
 	if _horn_player == null or _horn_player.stream == null:
 		return
-	var active: bool = _horn_timer > 0.0 or _get_action_strength(&"horn") > 0.5
+	var active: bool = (not menu_mode) and (_horn_timer > 0.0 or _get_action_strength(&"horn") > 0.5)
 	if active and not _horn_player.playing:
 		_horn_player.play()
 	elif not active and _horn_player.playing:
@@ -786,15 +1101,18 @@ func _update_camera_juice(delta: float) -> void:
 	var target_fov: float = lerpf(BASE_FOV, MAX_FOV, speed_ratio)
 	var fov_weight: float = 1.0 - exp(-4.0 * delta)
 	var road_amp: float = 0.018 * speed_ratio
-	var eng_amp: float = 0.006 * (_throttle_level * 0.5 + rpm_ratio * 0.5)
+	var eng_amp: float = 0.006 * (throttle_level * 0.5 + rpm_ratio * 0.5)
 	var vib_y: float = road_amp * (sin(_vib_time * 37.0) * 0.6 + sin(_vib_time * 61.0) * 0.4) + eng_amp * sin(_vib_time * 88.0)
 
 	if chase_camera != null:
 		chase_camera.fov = lerpf(chase_camera.fov, target_fov, fov_weight)
 		chase_camera.v_offset = vib_y
 	if cockpit_camera != null:
-		cockpit_camera.fov = lerpf(cockpit_camera.fov, target_fov, fov_weight)
-		cockpit_camera.v_offset = vib_y
+		cockpit_camera.fov = lerpf(cockpit_camera.fov, INTERIOR_FOV, fov_weight)
+		cockpit_camera.v_offset = vib_y * 0.65
+	if passenger_camera != null:
+		passenger_camera.fov = lerpf(passenger_camera.fov, INTERIOR_FOV, fov_weight)
+		passenger_camera.v_offset = vib_y * 0.55
 
 
 func _desired_chase_pos() -> Vector3:

@@ -33,8 +33,17 @@ var _rng := RandomNumberGenerator.new()
 var _blob_shadow_mat: StandardMaterial3D = null
 
 
+func _is_menu_mode() -> bool:
+	var p := get_parent()
+	return p != null and ("menu_mode" in p) and bool(p.get("menu_mode"))
+
+
 func _ready() -> void:
-	add_to_group("traffic_manager")
+	if _is_menu_mode():
+		if is_in_group("traffic_manager"):
+			remove_from_group("traffic_manager")
+	elif not is_in_group("traffic_manager"):
+		add_to_group("traffic_manager")
 	_rng.randomize()
 	call_deferred("_deferred_setup")
 
@@ -42,7 +51,9 @@ func _ready() -> void:
 func _deferred_setup() -> void:
 	if _initialized:
 		return
-	var route := get_tree().get_first_node_in_group("route_manager")
+	var route: Node = get_parent()
+	if route == null or not route.has_method("get_road_polyline"):
+		route = get_tree().get_first_node_in_group("route_manager")
 	if route != null and route.has_method("get_road_polyline"):
 		var poly: PackedVector2Array = route.get_road_polyline()
 		var width := 14.0
@@ -164,7 +175,11 @@ func _spawn_car(car_scene: PackedScene, path: Path3D, start_ratio: float, idx: i
 	if car == null:
 		return
 	car.name = "TrafficCar_%d" % idx
-	car.add_to_group("traffic_car")
+	if _is_menu_mode():
+		if car.is_in_group("traffic_car"):
+			car.remove_from_group("traffic_car")
+	else:
+		car.add_to_group("traffic_car")
 	follow.add_child(car)
 
 	_attach_car_visuals(car, idx, model_idx)

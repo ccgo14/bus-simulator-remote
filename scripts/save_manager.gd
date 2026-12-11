@@ -1,6 +1,7 @@
 extends Node
 
 const SAVE_PATH := "user://nairobi_bus_ledger.json"
+const VALID_SHIFT_TIMES: Array[String] = ["daylight", "sunset", "night"]
 
 var save_path: String = SAVE_PATH
 var selected_shift_time: String = "daylight"
@@ -18,20 +19,38 @@ func _default_data() -> Dictionary:
 		"total_passengers_carried": 0,
 		"completed_loops": 0,
 		"shifts": [],
+		"selected_shift_time": "daylight",
 		"graphics_quality": "high",
 		"master_volume": 0.85,
 		"engine_volume": 0.80,
+		"audio_muted": false,
 	}
+
+
+func _normalize_shift_time(raw: String) -> String:
+	var lower := raw.to_lower()
+	if lower in VALID_SHIFT_TIMES:
+		return lower
+	return "daylight"
+
+
+func _format_datetime_now() -> String:
+	var dt := Time.get_datetime_string_from_system(false, true).replace("T", " ")
+	if dt.length() >= 16:
+		return dt.substr(0, 16)
+	return dt
 
 
 func load_ledger() -> void:
 	data = _default_data()
 	if not FileAccess.file_exists(save_path):
+		selected_shift_time = "daylight"
 		apply_audio_settings()
 		return
 
 	var file := FileAccess.open(save_path, FileAccess.READ)
 	if file == null:
+		selected_shift_time = "daylight"
 		apply_audio_settings()
 		return
 
@@ -40,9 +59,11 @@ func load_ledger() -> void:
 
 	var json := JSON.new()
 	if json.parse(text) != OK:
+		selected_shift_time = "daylight"
 		apply_audio_settings()
 		return
 	if not (json.data is Dictionary):
+		selected_shift_time = "daylight"
 		apply_audio_settings()
 		return
 
@@ -52,10 +73,15 @@ func load_ledger() -> void:
 	data["total_passengers_carried"] = int(parsed.get("total_passengers_carried", 0))
 	data["completed_loops"] = int(parsed.get("completed_loops", 0))
 
+	var saved_shift := _normalize_shift_time(str(parsed.get("selected_shift_time", "daylight")))
+	data["selected_shift_time"] = saved_shift
+	selected_shift_time = saved_shift
+
 	var gq := str(parsed.get("graphics_quality", "high")).to_lower()
 	data["graphics_quality"] = gq if (gq == "low" or gq == "high") else "high"
 	data["master_volume"] = clampf(float(parsed.get("master_volume", 0.85)), 0.0, 1.0)
 	data["engine_volume"] = clampf(float(parsed.get("engine_volume", 0.80)), 0.0, 1.0)
+	data["audio_muted"] = bool(parsed.get("audio_muted", false))
 
 	var loaded_shifts: Array = []
 	var raw_shifts: Variant = parsed.get("shifts", [])
@@ -70,13 +96,17 @@ func load_ledger() -> void:
 
 
 func _sanitize_shift(entry: Dictionary) -> Dictionary:
+	var gross := int(entry.get("gross_fares", 0))
+	var fuel := int(entry.get("fuel_spent", 0))
+	var fines := int(entry.get("ntsa_fines", 0))
+	var net := int(entry["net_kes"]) if entry.has("net_kes") else (gross - fuel - fines)
 	return {
 		"date": str(entry.get("date", "")),
-		"shift_time": str(entry.get("shift_time", "daylight")),
-		"gross_fares": int(entry.get("gross_fares", 0)),
-		"fuel_spent": int(entry.get("fuel_spent", 0)),
-		"ntsa_fines": int(entry.get("ntsa_fines", 0)),
-		"net_kes": int(entry.get("net_kes", 0)),
+		"shift_time": _normalize_shift_time(str(entry.get("shift_time", "daylight"))),
+		"gross_fares": gross,
+		"fuel_spent": fuel,
+		"ntsa_fines": fines,
+		"net_kes": net,
 		"passengers": int(entry.get("passengers", 0)),
 		"loops": int(entry.get("loops", 0)),
 	}
@@ -96,14 +126,32 @@ func save_ledger() -> bool:
 	return true
 
 
+func get_selected_shift_time() -> String:
+	selected_shift_time = _normalize_shift_time(selected_shift_time)
+	return selected_shift_time
+
+
+func set_selected_shift_time(shift_time: String) -> void:
+	var normalized := _normalize_shift_time(shift_time)
+	selected_shift_time = normalized
+	if data.is_empty():
+		data = _default_data()
+	data["selected_shift_time"] = normalized
+	save_ledger()
+
+
 func record_shift(gross: int, fuel: int, fines: int, passengers: int, loops: int) -> Dictionary:
 	if data.is_empty():
 		data = _default_data()
 
+	var normalized_shift := _normalize_shift_time(selected_shift_time)
+	selected_shift_time = normalized_shift
+	data["selected_shift_time"] = normalized_shift
+
 	var net: int = gross - fuel - fines
 	var shift := {
-		"date": Time.get_datetime_string_from_system(false, true),
-		"shift_time": selected_shift_time,
+		"date": _format_datetime_now(),
+		"shift_time": normalized_shift,
 		"gross_fares": gross,
 		"fuel_spent": fuel,
 		"ntsa_fines": fines,
@@ -147,7 +195,18 @@ func get_recent_shifts() -> Array:
 
 
 func reset_ledger() -> void:
+	var preserved_shift := get_selected_shift_time()
+	var preserved_gfx := get_graphics_quality()
+	var preserved_mv := get_master_volume()
+	var preserved_ev := get_engine_volume()
+	var preserved_mute := is_audio_muted()
 	data = _default_data()
+	data["selected_shift_time"] = preserved_shift
+	data["graphics_quality"] = preserved_gfx
+	data["master_volume"] = preserved_mv
+	data["engine_volume"] = preserved_ev
+	data["audio_muted"] = preserved_mute
+	selected_shift_time = preserved_shift
 	save_ledger()
 	apply_audio_settings()
 
@@ -161,6 +220,8 @@ func set_graphics_quality(quality: String) -> void:
 	var q := quality.to_lower()
 	if q != "low" and q != "high":
 		q = "high"
+	if data.is_empty():
+		data = _default_data()
 	data["graphics_quality"] = q
 	save_ledger()
 
@@ -170,6 +231,8 @@ func get_master_volume() -> float:
 
 
 func set_master_volume(vol: float) -> void:
+	if data.is_empty():
+		data = _default_data()
 	data["master_volume"] = clampf(vol, 0.0, 1.0)
 	apply_audio_settings()
 	save_ledger()
@@ -180,20 +243,37 @@ func get_engine_volume() -> float:
 
 
 func set_engine_volume(vol: float) -> void:
+	if data.is_empty():
+		data = _default_data()
 	data["engine_volume"] = clampf(vol, 0.0, 1.0)
 	apply_audio_settings()
 	save_ledger()
 
 
+func is_audio_muted() -> bool:
+	return bool(data.get("audio_muted", false))
+
+
+func toggle_audio_mute() -> bool:
+	if data.is_empty():
+		data = _default_data()
+	var next_muted := not is_audio_muted()
+	data["audio_muted"] = next_muted
+	apply_audio_settings()
+	save_ledger()
+	return next_muted
+
+
 func apply_audio_settings() -> void:
+	var muted := is_audio_muted()
 	var master_idx := AudioServer.get_bus_index("Master")
 	if master_idx >= 0:
 		var mv := get_master_volume()
-		AudioServer.set_bus_mute(master_idx, mv <= 0.001)
+		AudioServer.set_bus_mute(master_idx, muted or mv <= 0.001)
 		AudioServer.set_bus_volume_db(master_idx, linear_to_db(maxf(mv, 0.0001)))
 
 	var engine_idx := AudioServer.get_bus_index("Engine")
 	if engine_idx >= 0:
 		var ev := get_engine_volume()
-		AudioServer.set_bus_mute(engine_idx, ev <= 0.001)
+		AudioServer.set_bus_mute(engine_idx, muted or ev <= 0.001)
 		AudioServer.set_bus_volume_db(engine_idx, linear_to_db(maxf(ev, 0.0001)))
